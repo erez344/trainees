@@ -11,7 +11,7 @@ import {
 import { SessionRow } from '../components/bits';
 import { db, getSetting } from '../db';
 import { computeAlerts } from '../lib/alerts';
-import { currentMonth, monthName, monthRange, nowTime, relativeDayLabel, todayISO } from '../lib/dates';
+import { currentMonth, monthName, nowTime, relativeDayLabel, todayISO } from '../lib/dates';
 import { fmtMoney, membersText } from '../lib/money';
 import { bySchedule } from '../lib/schedule';
 import { useSettings } from '../lib/settings';
@@ -35,13 +35,11 @@ export function Home() {
   const data = useLiveQuery(async () => {
     if (!settings) return null;
     const today = todayISO();
-    const [first, last] = monthRange(month);
-    const [members, groups, todays, charges, payments, alerts, lastBackup] = await Promise.all([
+    const [members, groups, todays, charges, alerts, lastBackup] = await Promise.all([
       db.members.toArray(),
       db.groups.toArray(),
       db.sessions.where('date').equals(today).filter((s) => s.status !== 'deleted').toArray(),
       db.charges.where('month').equals(month).toArray(),
-      db.payments.where('date').between(first, last, true, true).toArray(),
       computeAlerts(settings),
       getSetting('lastBackup', 0),
     ]);
@@ -55,7 +53,7 @@ export function Home() {
       todays: todays.sort(bySchedule),
       presentBy,
       expected: charges.reduce((n, c) => n + c.amount, 0),
-      collected: payments.reduce((n, p) => n + p.amount, 0),
+      collected: charges.reduce((n, c) => n + (c.paid ? c.amount : 0), 0),
       alerts,
       needsBackup: members.length >= 3 && Date.now() - lastBackup > 30 * DAY,
       active: members.filter((m) => m.status === 'active').length,

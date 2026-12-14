@@ -169,7 +169,7 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
         ? { label: 'קבוצה חדשה', run: () => ui.open({ type: 'groupEdit' }) }
         : { label: 'מתאמן חדש', run: () => ui.open({ type: 'memberEdit', personal: pane === 'personal' }) }
       : tab === 'payments'
-        ? { label: 'רישום תשלום', run: () => ui.open({ type: 'payment' }) }
+        ? { label: 'תשלום', run: () => ui.open({ type: 'payment' }) }
         : { label: 'אימון', run: () => ui.open({ type: 'sessionEdit', date: tab === 'schedule' ? day : undefined }) };
 
   function renderSheet(e: Entry) {
@@ -187,7 +187,7 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
       case 'group': return <GroupSheet {...p} groupId={s.groupId} />;
       case 'groupEdit': return <GroupEditSheet {...p} group={s.group} />;
       case 'pickMembers': return <PickMembersSheet {...p} groupId={s.groupId} />;
-      case 'payment': return <PaymentSheet {...p} memberId={s.memberId} amount={s.amount} />;
+      case 'payment': return <PaymentSheet {...p} memberId={s.memberId} />;
       case 'charge': return <ChargeSheet {...p} memberId={s.memberId} charge={s.charge} />;
       case 'punch': return <PunchSheet {...p} memberId={s.memberId} />;
       case 'queue': return <QueueSheet {...p} kind={s.kind} />;

@@ -27,7 +27,7 @@ export async function punchLeft(memberId: number): Promise<number> {
     db.sessions
       .where('memberId')
       .equals(memberId)
-      .filter((s) => s.kind === 'personal' && s.billing === 'punch' && s.status === 'ok' && s.date <= today)
+      .filter((s) => s.kind === 'personal' && s.billing === 'punch' && s.status === 'ok' && !s.trial && s.date <= today)
       .count(),
   ]);
   return cards.reduce((n, c) => n + c.size, 0) - used;

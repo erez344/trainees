@@ -15,16 +15,15 @@ import {
 } from '@phosphor-icons/react';
 import { Avatar, Dot, PayChip, StatusChips } from '../components/bits';
 import { Sheet } from '../components/Sheet';
-import { db, type Payment } from '../db';
-import { deleteMember, deletePayment, freezeMember, memberBack, memberLeft, unfreezeMember } from '../lib/actions';
+import { db } from '../db';
+import { deleteMember, freezeMember, memberBack, memberLeft, unfreezeMember } from '../lib/actions';
 import { punchLeft } from '../lib/alerts';
-import { memberLedger } from '../lib/billing';
+import { isPaid, memberLedger } from '../lib/billing';
 import { addDays, currentMonth, daysBetween, durationSince, fullDate, monthLabel, relativeDayLabel, todayISO } from '../lib/dates';
 import { hasPhone, openWhatsApp } from '../lib/messages';
 import { countText, fmtMoney } from '../lib/money';
 import { activeSlots, membershipOn } from '../lib/schedule';
 import { useSettings } from '../lib/settings';
-import { METHOD_LABEL } from '../screens/Payments';
 import { planText, slotsText } from '../screens/Members';
 import { useUI } from '../ui';
 
@@ -40,11 +39,10 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
     const m = await db.members.get(memberId);
     if (!m) return { m: null };
     const today = todayISO();
-    const [ms, groups, ledger, payments, att, slots, cards, next] = await Promise.all([
+    const [ms, groups, ledger, att, slots, cards, next] = await Promise.all([
       db.memberships.where('memberId').equals(memberId).toArray(),
       db.groups.toArray(),
       memberLedger(memberId),
-      db.payments.where('memberId').equals(memberId).toArray(),
       db.attendance.where('[memberId+date]').between([memberId, ''], [memberId, '￿']).toArray(),
       activeSlots({ memberId }),
       db.punchCards.where('memberId').equals(memberId).toArray(),
@@ -62,7 +60,6 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
         .filter((r) => r.g),
       pastGroups: ms.filter((x) => x.until && x.until < today).map((x) => ({ x, g: gById.get(x.groupId) })),
       ledger,
-      payments: payments.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt),
       recent: att.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 24).reverse(),
       monthPresent: monthAtt.filter((a) => a.present).length,
       rate: last30.length ? Math.round((last30.filter((a) => a.present).length / last30.length) * 100) : null,
@@ -99,12 +96,6 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
     ui.toast('נמחק/ה');
   }
 
-  async function removePayment(p: Payment) {
-    if (!confirm(`למחוק תשלום של ${fmtMoney(p.amount)} מ־${fullDate(p.date)}?`)) return;
-    const undo = await deletePayment(p);
-    ui.toast('התשלום נמחק', { label: 'ביטול', run: undo });
-  }
-
   const seenText = m.lastSeen
     ? m.lastSeen === today
       ? 'היום'
@@ -135,7 +126,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
         <a className="btn btn-quiet" href={hasPhone(m.phone) ? `tel:${m.phone.replace(/[^\d+]/g, '')}` : undefined} aria-disabled={!hasPhone(m.phone)}>
           <PhoneIcon size={22} />שיחה
         </a>
-        <button className="btn btn-soft" onClick={() => ui.open({ type: 'payment', memberId, amount: Math.max(0, ledger.balance) })}>
+        <button className="btn btn-soft" onClick={() => ui.open({ type: 'payment', memberId })}>
           <CoinsIcon size={22} />תשלום
         </button>
       </div>
@@ -144,9 +135,9 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
       <div className="panel panel-pad">
         <div className="flex" style={{ justifyContent: 'space-between' }}>
           <div>
-            <div className="row-sub">{ledger.balance > 0 ? 'יתרה לתשלום' : ledger.balance < 0 ? 'זכות (שולם מראש)' : 'מצב תשלומים'}</div>
+            <div className="row-sub">{ledger.balance > 0 ? 'נשאר לתשלום' : 'מצב תשלומים'}</div>
             <div className="big-number num" style={{ color: ledger.balance > 0 ? 'var(--bad)' : undefined }}>
-              {ledger.balance === 0 ? 'הכול שולם' : fmtMoney(Math.abs(ledger.balance))}
+              {ledger.balance <= 0 ? 'הכול שולם' : fmtMoney(ledger.balance)}
             </div>
           </div>
           {ledger.open.length > 0 && (
@@ -231,22 +222,23 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
 
       {/* ------------------------------------------------ money history */}
       <div className="section-head">
-        <h3 className="section-title">חיובים לפי חודש</h3>
-        <button className="link" onClick={() => ui.open({ type: 'charge', memberId })}>+ חיוב</button>
+        <h3 className="section-title">תשלומים לפי חודש</h3>
+        <button className="link" onClick={() => ui.open({ type: 'payment', memberId })}>סימון תשלום</button>
       </div>
       <div className="list" style={{ marginBottom: 8 }}>
         {months.length === 0 && <div className="list-empty">עדיין אין חיובים.</div>}
         {months.map((l) => (
           <div key={l.month}>
-            <div className="row" style={{ minHeight: 48, background: 'var(--bg)' }}>
+            <button className="row" style={{ minHeight: 48, background: 'var(--bg)' }} onClick={() => ui.open({ type: 'payment', memberId })}>
               <div className="row-main"><div className="row-title">{monthLabel(l.month)}</div></div>
               <span className="amount num">{fmtMoney(l.total)}</span>
               <PayChip status={l.status} />
-            </div>
+            </button>
             {l.charges.map((c) => (
               <button key={c.key} className="row" style={{ minHeight: 48 }} onClick={() => ui.open({ type: 'charge', memberId, charge: c })}>
                 <div className="row-main"><div className="row-sub" style={{ color: 'var(--ink)' }}>{c.label}{c.locked && c.kind !== 'manual' && c.kind !== 'punch' ? ' · נערך' : ''}</div></div>
                 <span className="num row-sub" style={{ color: 'var(--ink)', textDecoration: c.amount === 0 ? 'line-through' : undefined }}>{fmtMoney(c.amount)}</span>
+                {c.amount > 0 && <span className={`chip ${isPaid(c) ? 'ok' : 'bad'}`}>{isPaid(c) ? 'שולם' : 'לא שולם'}</span>}
               </button>
             ))}
           </div>
@@ -258,22 +250,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
         </button>
       )}
 
-      <div className="section-head" style={{ marginTop: 12 }}>
-        <h3 className="section-title">תשלומים <span className="count num">{fmtMoney(ledger.paid)}</span></h3>
-      </div>
-      <div className="list" style={{ marginBottom: 20 }}>
-        {data.payments.length === 0 && <div className="list-empty">עדיין לא נרשמו תשלומים.</div>}
-        {data.payments.map((p) => (
-          <div key={p.id} className="row">
-            <div className="time-col">{fullDate(p.date)}</div>
-            <div className="row-main">
-              <div className="row-title">{fmtMoney(p.amount)}</div>
-              <div className="row-sub">{METHOD_LABEL[p.method]}{p.note ? ` · ${p.note}` : ''}</div>
-            </div>
-            <button className="icon-btn" onClick={() => removePayment(p)} aria-label="מחיקת תשלום"><TrashIcon size={18} /></button>
-          </div>
-        ))}
-      </div>
+      <div style={{ height: 12 }} />
 
       {data.pastGroups.length > 0 && (
         <p className="hint" style={{ marginBottom: 16 }}>

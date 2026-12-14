@@ -103,6 +103,8 @@ export interface Session {
   billing: PersonalType | null;
   /** personal perSession: price captured when created */
   price: number | null;
+  /** personal only: 1 = a free trial session — never charged, doesn't use a punch card */
+  trial?: 0 | 1;
   /** 1 once attendance was taken */
   taken: 0 | 1;
   note: string;
@@ -129,6 +131,9 @@ export interface Charge {
   amount: number;
   /** 1 = edited by hand: automatic updates leave it alone */
   locked: 0 | 1;
+  /** 1 = marked as paid (a paid item is never changed by automatic updates) */
+  paid?: 0 | 1;
+  paidAt?: string | null;
   createdAt: number;
 }
 
@@ -195,6 +200,30 @@ class TraineesDB extends Dexie {
       reminders: 'key, memberId, month',
       settings: 'key',
     });
+    // v2: payments are now marked per item ("paid / not paid"). Older amount-based payments
+    // are turned into marks: they cover the oldest items first, and fully covered items become paid.
+    this.version(2)
+      .stores({})
+      .upgrade(async (tx) => {
+        const charges = (await tx.table('charges').toArray()) as Charge[];
+        const payments = (await tx.table('payments').toArray()) as Payment[];
+        const order: Record<string, number> = { group: 0, personal: 1, nutrition: 2, session: 3, punch: 4, manual: 5 };
+        const byMember = new Map<number, Charge[]>();
+        for (const c of charges) (byMember.get(c.memberId) ?? byMember.set(c.memberId, []).get(c.memberId)!).push(c);
+        const updates: Charge[] = [];
+        for (const [memberId, list] of byMember) {
+          const pays = payments.filter((p) => p.memberId === memberId);
+          let left = pays.reduce((n, p) => n + p.amount, 0);
+          const lastDate = pays.map((p) => p.date).sort().pop() ?? null;
+          list.sort((a, b) => a.month.localeCompare(b.month) || order[a.kind] - order[b.kind] || a.createdAt - b.createdAt);
+          for (const c of list) {
+            const paid = c.amount > 0 && left >= c.amount - 0.001;
+            if (paid) left -= c.amount;
+            updates.push({ ...c, paid: paid ? 1 : 0, paidAt: paid ? lastDate : null });
+          }
+        }
+        if (updates.length) await tx.table('charges').bulkPut(updates);
+      });
   }
 }
 

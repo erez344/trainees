@@ -76,7 +76,7 @@ export function SessionRow({
           {sessionLabel(session, groups, members)}
         </div>
         <div className="row-sub">
-          {sub ?? (session.kind === 'personal' ? 'אימון אישי' : 'קבוצה')}
+          {sub ?? (session.kind === 'personal' ? (session.trial ? 'אימון ניסיון · בלי תשלום' : 'אימון אישי') : 'קבוצה')}
           {session.note ? ` · ${session.note}` : ''}
         </div>
       </div>

@@ -3,7 +3,6 @@ import {
   type Charge,
   type Group,
   type Member,
-  type Payment,
   type PunchCard,
   type ReminderType,
   type Session,
@@ -62,7 +61,7 @@ export async function saveMember({ member, groups, slots }: MemberForm): Promise
 
   // Personal training: keep future sessions' billing in line with the plan.
   const fresh = (await db.members.get(id))!;
-  const future = await db.sessions.where('memberId').equals(id).filter((s) => s.kind === 'personal' && s.date >= today && !s.taken).toArray();
+  const future = await db.sessions.where('memberId').equals(id).filter((s) => s.kind === 'personal' && s.date >= today && !s.taken && !s.trial).toArray();
   const pb = personalBilling(fresh);
   for (const s of future) {
     if (s.billing !== pb.billing || s.price !== pb.price) await db.sessions.update(s.id!, pb);
@@ -228,17 +227,13 @@ export async function refreshSeen(memberIds: number[]) {
 // Money
 // ---------------------------------------------------------------------------
 
-export async function addPayment(p: Omit<Payment, 'id' | 'createdAt'>): Promise<() => Promise<void>> {
-  const id = await db.payments.add({ ...p, createdAt: Date.now() });
+/** Marks items as paid / not paid. Returns an undo. */
+export async function setPaid(charges: Charge[], paid: boolean): Promise<() => Promise<void>> {
+  const today = todayISO();
+  const before = charges.map((c) => ({ ...c }));
+  await db.charges.bulkPut(charges.map((c) => ({ ...c, paid: (paid ? 1 : 0) as 0 | 1, paidAt: paid ? today : null })));
   return async () => {
-    await db.payments.delete(id);
-  };
-}
-
-export async function deletePayment(p: Payment): Promise<() => Promise<void>> {
-  await db.payments.delete(p.id!);
-  return async () => {
-    await db.payments.put(p);
+    await db.charges.bulkPut(before);
   };
 }
 
@@ -256,6 +251,8 @@ export async function addManualCharge(memberId: number, label: string, amount: n
     label,
     amount,
     locked: 1,
+    paid: 0,
+    paidAt: null,
     createdAt: Date.now(),
   });
 }
@@ -280,6 +277,8 @@ export async function buyPunchCard(card: Omit<PunchCard, 'id'>) {
     label: `כרטיסייה · ${card.size} אימונים`,
     amount: card.price,
     locked: 1,
+    paid: 0,
+    paidAt: null,
     createdAt: Date.now(),
   });
 }

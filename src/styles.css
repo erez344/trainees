@@ -293,6 +293,10 @@ button.row:active, .row[role='button']:active { background: var(--surface-2); }
 .att-row[aria-checked='true']:active .check { transform: scale(0.9); }
 .att-row.absent .row-title { color: var(--ink-2); }
 .att-state { display: flex; gap: 4px; }
+.pay-item { display: flex; align-items: center; padding-inline-end: 6px; }
+.pay-item + .pay-item { border-top: 1px solid var(--line); }
+.pay-item .att-row { flex: 1; min-width: 0; }
+.pay-item .att-row[aria-checked='true'] .row-sub { color: var(--ok); }
 
 .history { display: flex; gap: 4px; flex-wrap: wrap; }
 .history i { width: 14px; height: 14px; border-radius: 4px; background: var(--surface-2); }

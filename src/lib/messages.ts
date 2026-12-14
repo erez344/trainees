@@ -23,13 +23,15 @@ export const PLACEHOLDERS: Record<keyof Templates, string[]> = {
 
 const sign = (s: AppSettings) => [s.signature, s.businessName].filter(Boolean).join(' · ');
 
-export function payMessage(m: Member, line: MonthLine, s: AppSettings): string {
-  const owed = line.total - line.covered;
-  const details = line.charges.filter((c) => c.amount > 0).map((c) => `• ${c.label}: ${fmtMoney(c.amount)}`);
-  if (line.covered > 0) details.push(`• כבר שולם: ${fmtMoney(line.covered)}`);
+/** Asks for exactly the items that are still open (one month or several). */
+export function payMessage(m: Member, lines: MonthLine[], s: AppSettings): string {
+  const open = lines.filter((l) => l.unpaid.length);
+  const several = open.length > 1;
+  const details = open.flatMap((l) => l.unpaid.map((c) => `• ${c.label}${several ? ` (${monthName(l.month)})` : ''}: ${fmtMoney(c.amount)}`));
+  const owed = open.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + c.amount, 0), 0);
   return fill(s.templates.pay, {
     שם: firstName(m.name),
-    חודש: monthName(line.month),
+    חודש: open.map((l) => monthName(l.month)).join(', '),
     פירוט: details.join('\n'),
     סכום: fmtMoney(owed),
     חתימה: sign(s),

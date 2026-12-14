@@ -152,9 +152,13 @@ export async function removeSession(s: Session): Promise<() => Promise<void>> {
     else await db.sessions.delete(s.id!);
     await db.attendance.bulkDelete(att.map((a) => a.key));
   });
+  // A personal session paid per session changes the month's amount.
+  const resync = () => import('./billing').then((b) => b.syncCharges());
+  if (s.kind === 'personal') await resync();
   return async () => {
     await db.sessions.put(s);
     await db.attendance.bulkPut(att);
+    if (s.kind === 'personal') await resync();
   };
 }
 

@@ -12,7 +12,7 @@ export type SheetSpec =
   | { type: 'group'; groupId: number }
   | { type: 'groupEdit'; group?: Group }
   | { type: 'pickMembers'; groupId: number }
-  | { type: 'payment'; memberId?: number; amount?: number }
+  | { type: 'payment'; memberId?: number }
   | { type: 'charge'; memberId: number; charge?: Charge }
   | { type: 'punch'; memberId: number }
   | { type: 'queue'; kind: QueueKind }

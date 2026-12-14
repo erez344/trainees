@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Sheet } from '../components/Sheet';
 import { db, type Session, type SessionKind } from '../db';
-import { saveSession } from '../lib/actions';
+import { saveSession, newMember } from '../lib/actions';
 import { addDays, pad, relativeDayLabel, todayISO, toMinutes } from '../lib/dates';
 import { personalBilling } from '../lib/schedule';
 import { useUI } from '../ui';
@@ -32,13 +32,17 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
   const [start, setStart] = useState(session?.start ?? '18:00');
   const [end, setEnd] = useState(session?.end ?? '19:00');
   const [note, setNote] = useState(session?.note ?? '');
+  const [trial, setTrial] = useState(session?.trial === 1);
+  const [newName, setNewName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const isNew = kind === 'personal' && mid === -1;
 
   const lists = useLiveQuery(async () => ({
     groups: (await db.groups.toArray()).filter((g) => !g.archived).sort((a, b) => a.name.localeCompare(b.name, 'he')),
     members: (await db.members.toArray()).filter((m) => m.status !== 'left').sort((a, b) => a.name.localeCompare(b.name, 'he')),
   }));
 
-  const valid = !!day && !!start && !!end && end > start && (kind === 'group' ? gid !== '' : mid !== '');
+  const valid = !!day && !!start && !!end && end > start && (kind === 'group' ? gid !== '' : mid !== '' && (!isNew || !!newName.trim()));
 
   function moveBy(mins: number) {
     setStart(shiftTime(start, mins));
@@ -47,7 +51,10 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
 
   async function save() {
     if (!valid) return;
-    const member = kind === 'personal' ? lists?.members.find((m) => m.id === mid) : undefined;
+    // Someone new (usually for a trial): add them as a member right here.
+    let personId = mid;
+    if (isNew) personId = await db.members.add({ ...newMember(), name: newName.trim(), phone: newPhone.trim(), startDate: day });
+    const member = kind === 'personal' ? (isNew ? undefined : lists?.members.find((m) => m.id === mid)) : undefined;
     const base: Session = session ?? {
       kind,
       groupId: null,
@@ -68,7 +75,7 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
       ...base,
       kind,
       groupId: kind === 'group' ? Number(gid) : null,
-      memberId: kind === 'personal' ? Number(mid) : null,
+      memberId: kind === 'personal' ? Number(personId) : null,
       date: day,
       origDate: base.ruleId != null ? base.origDate : day,
       start,
@@ -80,6 +87,9 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
       // A one-off personal session for someone without a plan: nothing to charge automatically.
       Object.assign(next, { billing: null, price: null });
     }
+    next.trial = kind === 'personal' && trial ? 1 : 0;
+    if (next.trial) Object.assign(next, { billing: null, price: null });
+    else if (kind === 'personal' && session?.trial && member) Object.assign(next, personalBilling(member));
     await saveSession(next);
     onClose();
     ui.toast(editing ? (session!.date !== day ? `האימון הועבר ל${relativeDayLabel(day)}` : 'נשמר') : 'האימון נוסף');
@@ -112,9 +122,27 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
           <span className="label">מתאמן</span>
           <select className="input" value={mid} onChange={(e) => setMid(e.target.value ? Number(e.target.value) : '')} disabled={editing && session?.ruleId != null}>
             <option value="">בחירת מתאמן</option>
+            {!editing && <option value={-1}>+ מישהו חדש</option>}
             {lists?.members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
         </label>
+      )}
+      {isNew && (
+        <div className="grid-2">
+          <label className="field">
+            <span className="label">שם</span>
+            <input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} autoComplete="off" />
+          </label>
+          <label className="field">
+            <span className="label">טלפון</span>
+            <input className="input ltr" type="tel" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
+          </label>
+        </div>
+      )}
+      {kind === 'personal' && (
+        <button className="pick" aria-pressed={trial} style={{ marginTop: -4, marginBottom: 16 }} onClick={() => setTrial(!trial)}>
+          {trial ? '✓ ' : ''}אימון ניסיון — בלי תשלום
+        </button>
       )}
 
       <label className="field">

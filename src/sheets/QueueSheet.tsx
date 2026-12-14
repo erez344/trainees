@@ -46,8 +46,8 @@ export function QueueSheet({ closing, onClose, kind }: Props) {
       if (kind === 'pay')
         list = a.payDue.map(({ member: m, line, owed }) => ({
           memberId: m.id!, name: m.name, phone: m.phone, amount: owed,
-          detail: line.charges.filter((c) => c.amount > 0).map((c) => c.label.split(' · ').pop()).join(' · '),
-          text: payMessage(m, line, s),
+          detail: line.unpaid.map((c) => c.label.split(' · ')[0]).join(' · '),
+          text: payMessage(m, [line], s),
         }));
       if (kind === 'debt')
         list = a.debts.map(({ member: m, ledger, overdue, remindedAt }) => ({
@@ -127,8 +127,8 @@ export function QueueSheet({ closing, onClose, kind }: Props) {
                   {!hasPhone(it.phone) && <p className="hint" style={{ color: 'var(--bad)', marginTop: -4 }}>אין מספר טלפון — אפשר להוסיף בכרטיס המתאמן.</p>}
                   <div className="btn-row" style={{ marginTop: 0 }}>
                     {(kind === 'pay' || kind === 'debt') && (
-                      <button className="btn btn-soft btn-sm" onClick={() => ui.open({ type: 'payment', memberId: it.memberId, amount: it.amount })}>
-                        <CoinsIcon size={18} />רישום תשלום
+                      <button className="btn btn-soft btn-sm" onClick={() => ui.open({ type: 'payment', memberId: it.memberId })}>
+                        <CoinsIcon size={18} />סימון תשלום
                       </button>
                     )}
                     <button className="btn btn-quiet btn-sm" onClick={() => ui.open({ type: 'member', memberId: it.memberId })}>לכרטיס</button>

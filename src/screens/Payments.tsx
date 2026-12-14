@@ -2,14 +2,12 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CaretLeftIcon, CaretRightIcon, PaperPlaneTiltIcon } from '@phosphor-icons/react';
 import { Avatar, PayChip } from '../components/bits';
-import { db, type PayMethod } from '../db';
+import { db } from '../db';
 import { allLedgers, isOverdue } from '../lib/billing';
 import { useSettings } from '../lib/settings';
-import { currentMonth, monthLabel, monthRange, shiftMonth, shortDate } from '../lib/dates';
+import { currentMonth, monthLabel, shiftMonth } from '../lib/dates';
 import { fmtMoney } from '../lib/money';
 import { useUI } from '../ui';
-
-export const METHOD_LABEL: Record<PayMethod, string> = { cash: 'מזומן', bit: 'ביט / פייבוקס', transfer: 'העברה', card: 'אשראי', other: 'אחר' };
 
 export function Payments() {
   const ui = useUI();
@@ -18,11 +16,9 @@ export function Payments() {
   const settings = useSettings();
 
   const data = useLiveQuery(async () => {
-    const [first, last] = monthRange(month);
-    const [members, ledgers, payments, reminders] = await Promise.all([
+    const [members, ledgers, reminders] = await Promise.all([
       db.members.toArray(),
       allLedgers(),
-      db.payments.where('date').between(first, last, true, true).toArray(),
       db.reminders.where('month').equals(month).toArray(),
     ]);
     const byId = new Map(members.map((m) => [m.id!, m]));
@@ -45,9 +41,6 @@ export function Payments() {
       expected,
       covered,
       debt,
-      collected: payments.reduce((n, p) => n + p.amount, 0),
-      payments: payments.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt),
-      byId,
     };
   }, [month]);
 
@@ -77,7 +70,7 @@ export function Payments() {
       {data && (
         <div className="tiles">
           <div className="tile"><b className="num">{fmtMoney(data.expected)}</b><span>לחיוב בחודש</span></div>
-          <div className="tile ok"><b className="num">{fmtMoney(data.covered)}</b><span>כוסה מזה</span></div>
+          <div className="tile ok"><b className="num">{fmtMoney(data.covered)}</b><span>שולם</span></div>
           <div className="tile bad"><b className="num">{fmtMoney(data.debt)}</b><span>כל החובות</span></div>
         </div>
       )}
@@ -104,16 +97,18 @@ export function Payments() {
         <div className="list">
           {rows.length === 0 && <div className="list-empty">{onlyOpen ? 'כולם שילמו 🎉' : 'אין חיובים בחודש הזה.'}</div>}
           {rows.map(({ m, line, reminded }) => (
-            <button key={m.id} className="row" onClick={() => ui.open({ type: 'member', memberId: m.id! })}>
+            <button key={m.id} className="row" onClick={() => ui.open({ type: 'payment', memberId: m.id! })}>
               <Avatar name={m.name} size="sm" />
               <div className="row-main">
                 <div className="row-title">{m.name}</div>
                 <div className="row-sub">
-                  {line.charges.filter((c) => c.amount > 0).map((c) => c.label.split(' · ').pop()).join(' · ')}
+                  {line.status === 'paid'
+                    ? line.charges.filter((c) => c.amount > 0).map((c) => c.label.split(' · ')[0]).join(' · ')
+                    : `פתוח: ${line.unpaid.map((c) => c.label.split(' · ')[0]).join(' · ')}`}
                 </div>
               </div>
               <div className="row-end">
-                <span className="amount num">{fmtMoney(line.total)}</span>
+                <span className="amount num">{fmtMoney(line.status === 'partial' ? line.total - line.covered : line.total)}</span>
                 <span className="flex" style={{ gap: 4 }}>
                   {reminded && line.status !== 'paid' && <span className="chip outline">נשלחה תזכורת</span>}
                   <PayChip status={line.status} />
@@ -124,25 +119,6 @@ export function Payments() {
         </div>
       </section>
 
-      {data && data.payments.length > 0 && (
-        <section className="section">
-          <div className="section-head">
-            <h2 className="section-title">תשלומים שהתקבלו <span className="count num">{fmtMoney(data.collected)}</span></h2>
-          </div>
-          <div className="list">
-            {data.payments.map((p) => (
-              <button key={p.id} className="row" onClick={() => ui.open({ type: 'member', memberId: p.memberId })}>
-                <div className="time-col">{shortDate(p.date)}</div>
-                <div className="row-main">
-                  <div className="row-title">{data.byId.get(p.memberId)?.name ?? 'מתאמן שנמחק'}</div>
-                  <div className="row-sub">{METHOD_LABEL[p.method]}{p.note ? ` · ${p.note}` : ''}</div>
-                </div>
-                <span className="amount num" style={{ color: 'var(--ok)' }}>{fmtMoney(p.amount)}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
     </>
   );
 }
