@@ -1,0 +1,308 @@
+import {
+  db,
+  type Charge,
+  type Group,
+  type Member,
+  type Payment,
+  type PunchCard,
+  type ReminderType,
+  type Session,
+} from '../db';
+import { syncCharges } from './billing';
+import { addDays, currentMonth, todayISO } from './dates';
+import { endAllRules, materializeAround, personalBilling, setSchedule, type Slot } from './schedule';
+
+// ---------------------------------------------------------------------------
+// Members
+// ---------------------------------------------------------------------------
+
+export function newMember(): Member {
+  return {
+    name: '',
+    phone: '',
+    startDate: todayISO(),
+    status: 'active',
+    frozenFrom: null,
+    frozenUntil: null,
+    leftAt: null,
+    nutrition: 0,
+    nutritionPrice: null,
+    personal: null,
+    note: '',
+    lastSeen: null,
+    lastAbsent: null,
+    nudgedAt: null,
+    createdAt: Date.now(),
+  };
+}
+
+export interface MemberForm {
+  member: Member;
+  /** groupId → personal price (null = group price) */
+  groups: Map<number, number | null>;
+  /** weekly personal slots (only when member.personal) */
+  slots: Slot[] | null;
+}
+
+/** Saves a member with their groups and personal schedule. Returns the id. */
+export async function saveMember({ member, groups, slots }: MemberForm): Promise<number> {
+  const today = todayISO();
+  const id = member.id != null ? (await db.members.put(member), member.id) : await db.members.add(member);
+
+  // Groups: join new ones, leave removed ones, update personal prices.
+  const ms = (await db.memberships.where('memberId').equals(id).toArray()).filter((x) => !x.until || x.until >= today);
+  const joinFrom = member.startDate > today ? member.startDate : today;
+  for (const x of ms) {
+    if (!groups.has(x.groupId)) await leaveGroup(x.id!, x.from);
+    else if (groups.get(x.groupId) !== x.price) await db.memberships.update(x.id!, { price: groups.get(x.groupId) ?? null });
+  }
+  for (const [groupId, price] of groups) {
+    if (!ms.some((x) => x.groupId === groupId)) await db.memberships.add({ memberId: id, groupId, price, from: joinFrom, until: null });
+  }
+
+  // Personal training: keep future sessions' billing in line with the plan.
+  const fresh = (await db.members.get(id))!;
+  const future = await db.sessions.where('memberId').equals(id).filter((s) => s.kind === 'personal' && s.date >= today && !s.taken).toArray();
+  const pb = personalBilling(fresh);
+  for (const s of future) {
+    if (s.billing !== pb.billing || s.price !== pb.price) await db.sessions.update(s.id!, pb);
+  }
+  if (slots) await setSchedule({ memberId: id }, fresh.personal ? slots : [], joinFrom);
+
+  await syncCharges();
+  return id;
+}
+
+/** Leaving a group: today is the last day. Joined by mistake today → removed entirely. */
+export async function leaveGroup(membershipId: number, from: string) {
+  const today = todayISO();
+  if (from >= today) {
+    await db.memberships.delete(membershipId);
+    await db.charges.where('key').startsWith(`g:${membershipId}:`).filter((c) => !c.locked).delete();
+  } else {
+    await db.memberships.update(membershipId, { until: addDays(today, -1) });
+  }
+}
+
+export async function addToGroup(memberIds: number[], groupId: number) {
+  const today = todayISO();
+  for (const memberId of memberIds) {
+    const has = (await db.memberships.where('memberId').equals(memberId).toArray()).some(
+      (x) => x.groupId === groupId && (!x.until || x.until >= today),
+    );
+    if (!has) await db.memberships.add({ memberId, groupId, price: null, from: today, until: null });
+  }
+  await syncCharges();
+}
+
+export async function freezeMember(id: number, until: string | null) {
+  await db.members.update(id, { status: 'frozen', frozenFrom: todayISO(), frozenUntil: until });
+  await syncCharges();
+}
+
+export async function unfreezeMember(id: number) {
+  await db.members.update(id, { status: 'active', frozenFrom: null, frozenUntil: null });
+  await syncCharges();
+}
+
+/** Ends frozen periods whose return date passed. */
+export async function wakeFrozen() {
+  const today = todayISO();
+  const due = await db.members.where('status').equals('frozen').filter((m) => !!m.frozenUntil && m.frozenUntil < today).toArray();
+  for (const m of due) await db.members.update(m.id!, { status: 'active', frozenFrom: null, frozenUntil: null });
+}
+
+/** A member who stopped training: history stays, groups and future sessions end. */
+export async function memberLeft(id: number) {
+  const today = todayISO();
+  await db.members.update(id, { status: 'left', leftAt: today });
+  const ms = (await db.memberships.where('memberId').equals(id).toArray()).filter((x) => !x.until || x.until >= today);
+  for (const x of ms) await leaveGroup(x.id!, x.from);
+  await endAllRules({ memberId: id }, today);
+  await syncCharges();
+}
+
+export async function memberBack(id: number) {
+  await db.members.update(id, { status: 'active', leftAt: null, frozenFrom: null, frozenUntil: null });
+  await syncCharges();
+}
+
+export async function deleteMember(id: number) {
+  await endAllRules({ memberId: id }, '0000-01-01');
+  await db.transaction(
+    'rw',
+    [db.members, db.memberships, db.sessions, db.attendance, db.charges, db.payments, db.punchCards, db.reminders],
+    async () => {
+      await db.members.delete(id);
+      await db.memberships.where('memberId').equals(id).delete();
+      await db.sessions.where('memberId').equals(id).delete();
+      await db.attendance.where('memberId').equals(id).delete();
+      await db.charges.where('memberId').equals(id).delete();
+      await db.payments.where('memberId').equals(id).delete();
+      await db.punchCards.where('memberId').equals(id).delete();
+      await db.reminders.where('memberId').equals(id).delete();
+    },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Groups
+// ---------------------------------------------------------------------------
+
+export async function saveGroup(group: Group, slots: Slot[], scheduleFrom: string): Promise<number> {
+  const id = group.id != null ? (await db.groups.put(group), group.id) : await db.groups.add(group);
+  await setSchedule({ groupId: id }, slots, scheduleFrom);
+  await syncCharges();
+  return id;
+}
+
+export async function archiveGroup(id: number) {
+  const today = todayISO();
+  await db.groups.update(id, { archived: 1 });
+  await endAllRules({ groupId: id }, today);
+  const ms = (await db.memberships.where('groupId').equals(id).toArray()).filter((x) => !x.until || x.until >= today);
+  for (const x of ms) await leaveGroup(x.id!, x.from);
+  await syncCharges();
+}
+
+export async function restoreGroup(id: number) {
+  await db.groups.update(id, { archived: 0 });
+}
+
+// ---------------------------------------------------------------------------
+// Sessions
+// ---------------------------------------------------------------------------
+
+export async function saveSession(s: Session) {
+  if (s.id == null) {
+    await db.sessions.add(s);
+  } else {
+    const before = await db.sessions.get(s.id);
+    await db.sessions.put({ ...s, edited: s.ruleId != null ? 1 : s.edited });
+    if (before && before.date !== s.date) {
+      await db.attendance.where('sessionId').equals(s.id).modify({ date: s.date });
+    }
+  }
+  await syncCharges();
+}
+
+// ---------------------------------------------------------------------------
+// Attendance
+// ---------------------------------------------------------------------------
+
+/** Saves who came to a session. Everyone listed who isn't present is recorded as absent. */
+export async function saveAttendance(session: Session, memberIds: number[], present: Set<number>) {
+  const records = memberIds.map((memberId) => ({
+    key: `${session.id}:${memberId}`,
+    sessionId: session.id!,
+    memberId,
+    date: session.date,
+    present: (present.has(memberId) ? 1 : 0) as 0 | 1,
+  }));
+  await db.transaction('rw', db.attendance, db.sessions, async () => {
+    const old = await db.attendance.where('sessionId').equals(session.id!).toArray();
+    const keep = new Set(records.map((r) => r.key));
+    await db.attendance.bulkDelete(old.filter((r) => !keep.has(r.key)).map((r) => r.key));
+    await db.attendance.bulkPut(records);
+    await db.sessions.update(session.id!, { taken: 1 });
+  });
+  const old = new Set(memberIds);
+  await refreshSeen([...old]);
+}
+
+/** Recomputes lastSeen / lastAbsent from the attendance records. */
+export async function refreshSeen(memberIds: number[]) {
+  for (const id of memberIds) {
+    const recs = await db.attendance.where('[memberId+date]').between([id, ''], [id, '￿']).toArray();
+    let lastSeen = '';
+    let lastAbsent = '';
+    for (const r of recs) {
+      if (r.present && r.date > lastSeen) lastSeen = r.date;
+      if (!r.present && r.date > lastAbsent) lastAbsent = r.date;
+    }
+    await db.members.update(id, { lastSeen: lastSeen || null, lastAbsent: lastAbsent || null });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Money
+// ---------------------------------------------------------------------------
+
+export async function addPayment(p: Omit<Payment, 'id' | 'createdAt'>): Promise<() => Promise<void>> {
+  const id = await db.payments.add({ ...p, createdAt: Date.now() });
+  return async () => {
+    await db.payments.delete(id);
+  };
+}
+
+export async function deletePayment(p: Payment): Promise<() => Promise<void>> {
+  await db.payments.delete(p.id!);
+  return async () => {
+    await db.payments.put(p);
+  };
+}
+
+export async function editCharge(c: Charge, amount: number, label: string) {
+  await db.charges.put({ ...c, amount, label, locked: 1 });
+}
+
+export async function addManualCharge(memberId: number, label: string, amount: number, month = currentMonth()) {
+  await db.charges.add({
+    key: `x:${memberId}:${Date.now()}`,
+    memberId,
+    month,
+    kind: 'manual',
+    refId: null,
+    label,
+    amount,
+    locked: 1,
+    createdAt: Date.now(),
+  });
+}
+
+export async function deleteCharge(c: Charge): Promise<() => Promise<void>> {
+  // Automatic charges are kept at 0 (locked) so they don't come back by themselves.
+  if (c.kind === 'manual' || c.kind === 'punch') await db.charges.delete(c.key);
+  else await db.charges.put({ ...c, amount: 0, locked: 1 });
+  return async () => {
+    await db.charges.put(c);
+  };
+}
+
+export async function buyPunchCard(card: Omit<PunchCard, 'id'>) {
+  const id = await db.punchCards.add(card);
+  await db.charges.add({
+    key: `p:${id}`,
+    memberId: card.memberId,
+    month: card.date.slice(0, 7),
+    kind: 'punch',
+    refId: id,
+    label: `כרטיסייה · ${card.size} אימונים`,
+    amount: card.price,
+    locked: 1,
+    createdAt: Date.now(),
+  });
+}
+
+export async function deletePunchCard(card: PunchCard) {
+  await db.punchCards.delete(card.id!);
+  await db.charges.delete(`p:${card.id}`);
+}
+
+// ---------------------------------------------------------------------------
+// Reminders sent (so they leave the to-do list)
+// ---------------------------------------------------------------------------
+
+export async function markReminded(memberId: number, type: ReminderType, month = currentMonth()) {
+  await db.reminders.put({ key: `${type}:${memberId}:${month}`, memberId, month, type, at: todayISO() });
+}
+
+export async function markNudged(memberId: number) {
+  await db.members.update(memberId, { nudgedAt: todayISO() });
+}
+
+export async function bootstrap() {
+  await wakeFrozen();
+  await materializeAround();
+  await syncCharges();
+}

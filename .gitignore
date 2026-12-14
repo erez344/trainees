@@ -1,0 +1,7 @@
+node_modules
+dist
+dev-dist
+*.log
+.claude/settings.local.json
+# License signing key: NEVER commit or share
+admin/keys/
