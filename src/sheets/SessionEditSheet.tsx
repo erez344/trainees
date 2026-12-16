@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Sheet } from '../components/Sheet';
 import { db, type Session, type SessionKind } from '../db';
 import { saveSession, newMember } from '../lib/actions';
 import { addDays, pad, relativeDayLabel, todayISO, toMinutes } from '../lib/dates';
+import { fmtMoney, parseAmount } from '../lib/money';
 import { personalBilling } from '../lib/schedule';
 import { useUI } from '../ui';
 
@@ -35,6 +36,7 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
   const [trial, setTrial] = useState(session?.trial === 1);
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  const [price, setPrice] = useState(session?.billing === 'perSession' && session.price != null ? String(session.price) : '');
   const isNew = kind === 'personal' && mid === -1;
 
   const lists = useLiveQuery(async () => ({
@@ -42,7 +44,25 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
     members: (await db.members.toArray()).filter((m) => m.status !== 'left').sort((a, b) => a.name.localeCompare(b.name, 'he')),
   }));
 
-  const valid = !!day && !!start && !!end && end > start && (kind === 'group' ? gid !== '' : mid !== '' && (!isNew || !!newName.trim()));
+  const member = lists?.members.find((m) => m.id === mid);
+  const plan = member?.personal;
+  // Choosing a trainee: their price per session, if that's how they pay.
+  const firstPick = useRef(true);
+  useEffect(() => {
+    if (firstPick.current && editing) {
+      firstPick.current = false;
+      return;
+    }
+    firstPick.current = false;
+    if (!lists) return;
+    const p = lists.members.find((m) => m.id === mid)?.personal;
+    setPrice(p?.type === 'perSession' && p.price > 0 ? String(p.price) : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mid, !!lists]);
+  const n = parseAmount(price);
+  const priceOk = kind !== 'personal' || trial || price.trim() === '' || (n >= 0 && !Number.isNaN(n));
+
+  const valid = priceOk && !!day && !!start && !!end && end > start && (kind === 'group' ? gid !== '' : mid !== '' && (!isNew || !!newName.trim()));
 
   function moveBy(mins: number) {
     setStart(shiftTime(start, mins));
@@ -54,7 +74,7 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
     // Someone new (usually for a trial): add them as a member right here.
     let personId = mid;
     if (isNew) personId = await db.members.add({ ...newMember(), name: newName.trim(), phone: newPhone.trim(), startDate: day });
-    const member = kind === 'personal' ? (isNew ? undefined : lists?.members.find((m) => m.id === mid)) : undefined;
+    const person = kind === 'personal' && !isNew ? member : undefined;
     const base: Session = session ?? {
       kind,
       groupId: null,
@@ -82,14 +102,14 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
       end,
       note: note.trim(),
     };
-    if (kind === 'personal' && (!editing || base.memberId !== next.memberId)) Object.assign(next, personalBilling(member));
-    if (kind === 'personal' && member && !member.personal && !editing) {
-      // A one-off personal session for someone without a plan: nothing to charge automatically.
-      Object.assign(next, { billing: null, price: null });
-    }
     next.trial = kind === 'personal' && trial ? 1 : 0;
-    if (next.trial) Object.assign(next, { billing: null, price: null });
-    else if (kind === 'personal' && session?.trial && member) Object.assign(next, personalBilling(member));
+    if (kind === 'personal') {
+      // The price typed here is what this session costs; empty = as in the trainee's plan
+      // (included in a monthly subscription / a punch card, or nothing without a plan).
+      if (next.trial) Object.assign(next, { billing: null, price: null });
+      else if (price.trim() !== '') Object.assign(next, n > 0 ? { billing: 'perSession', price: n } : { billing: null, price: null });
+      else Object.assign(next, plan?.type === 'perSession' ? { billing: null, price: null } : personalBilling(person));
+    }
     await saveSession(next);
     onClose();
     ui.toast(editing ? (session!.date !== day ? `האימון הועבר ל${relativeDayLabel(day)}` : 'נשמר') : 'האימון נוסף');
@@ -138,6 +158,22 @@ export function SessionEditSheet({ closing, onClose, session, date, groupId, mem
             <input className="input ltr" type="tel" inputMode="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
           </label>
         </div>
+      )}
+      {kind === 'personal' && !trial && (
+        <label className="field">
+          <span className="label">מחיר האימון</span>
+          <div className="input-wrap">
+            <input
+              className="input"
+              inputMode="decimal"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              placeholder={plan?.type === 'monthly' ? 'כלול במנוי' : plan?.type === 'punch' ? 'מהכרטיסייה' : '0'}
+            />
+            <span className="suffix">₪</span>
+          </div>
+          {n > 0 && <p className="hint">{fmtMoney(n)} יתווסף לחיוב של החודש של האימון.</p>}
+        </label>
       )}
       {kind === 'personal' && (
         <button className="pick" aria-pressed={trial} style={{ marginTop: -4, marginBottom: 16 }} onClick={() => setTrial(!trial)}>

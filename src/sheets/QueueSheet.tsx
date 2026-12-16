@@ -4,6 +4,7 @@ import { Avatar } from '../components/bits';
 import { Sheet } from '../components/Sheet';
 import { markNudged, markReminded } from '../lib/actions';
 import { computeAlerts } from '../lib/alerts';
+import { personalDates } from '../lib/billing';
 import { monthName, currentMonth } from '../lib/dates';
 import { debtMessage, hasPhone, nudgeMessage, openWhatsApp, payMessage, punchMessage } from '../lib/messages';
 import { fmtMoney } from '../lib/money';
@@ -44,18 +45,20 @@ export function QueueSheet({ closing, onClose, kind }: Props) {
       const a = await computeAlerts(s);
       let list: Item[] = [];
       if (kind === 'pay')
-        list = a.payDue.map(({ member: m, line, owed }) => ({
+        list = await Promise.all(a.payDue.map(async ({ member: m, line, owed }) => ({
           memberId: m.id!, name: m.name, phone: m.phone, amount: owed,
           detail: line.unpaid.map((c) => c.label.split(' · ')[0]).join(' · '),
-          text: payMessage(m, [line], s),
-        }));
+          text: payMessage(m, [line], s, await personalDates(m.id!, [line.month])),
+        })));
       if (kind === 'debt')
-        list = a.debts.map(({ member: m, ledger, overdue, remindedAt }) => ({
+        list = await Promise.all(a.debts.map(async ({ member: m, ledger, overdue, remindedAt }) => ({
           memberId: m.id!, name: m.name, phone: m.phone, amount: ledger.balance,
           detail: `${overdue.map((l) => monthName(l.month)).join(', ')}${remindedAt ? ' · כבר נשלחה תזכורת החודש' : ''}`,
           // A new month on top of an old debt: one request listing everything, item by item.
-          text: ledger.open.some((l) => l.month === currentMonth()) ? payMessage(m, ledger.open, s) : debtMessage(m, ledger.balance, ledger.open, s),
-        }));
+          text: ledger.open.some((l) => l.month === currentMonth())
+            ? payMessage(m, ledger.open, s, await personalDates(m.id!, ledger.open.map((l) => l.month)))
+            : debtMessage(m, ledger.balance, ledger.open, s),
+        })));
       if (kind === 'absent')
         list = a.absent.map(({ member: m, days }) => ({
           memberId: m.id!, name: m.name, phone: m.phone,

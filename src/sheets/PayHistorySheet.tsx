@@ -5,9 +5,9 @@ import { PayChip } from '../components/bits';
 import { PaymentRow } from '../components/PaymentRow';
 import { Sheet } from '../components/Sheet';
 import { db } from '../db';
-import { coverText, coverage, due, isPaid, memberLedger } from '../lib/billing';
+import { coverText, coverage, due, isPaid, memberForecast, memberLedger, personalDates } from '../lib/billing';
 import { monthLabel } from '../lib/dates';
-import { PERIOD_LABEL, hasPhone, paymentReport, periodStart, sendText, type Period } from '../lib/messages';
+import { PERIOD_LABEL, hasPhone, paymentReport, periodStart, sendText, type ComingMonth, type Period } from '../lib/messages';
 import { fmtMoney } from '../lib/money';
 import { loadSettings } from '../lib/settings';
 import { useUI } from '../ui';
@@ -22,17 +22,24 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
 
   const data = useLiveQuery(async () => {
     const from = periodStart(period);
-    const [member, ledger, payments, cover] = await Promise.all([
+    const [member, ledger, payments, cover, next] = await Promise.all([
       db.members.get(memberId),
       memberLedger(memberId),
       db.payments.where('memberId').equals(memberId).toArray(),
       coverage(memberId),
+      memberForecast(memberId, 12),
     ]);
     const months = ledger.months.filter((l) => l.month >= from.slice(0, 7));
+    // Coming months in the report: the next two, and any further one already paid (part of) ahead.
+    const future = cover.filter((x) => x.future);
+    const coming: ComingMonth[] = future
+      .filter((x, i) => i < 2 || x.paid > 0)
+      .map((x) => ({ ...x, items: next.find((n) => n.month === x.month)?.row?.items ?? [] }));
     return {
       member,
       months,
-      ahead: cover.filter((x) => x.future && x.paid > 0),
+      coming,
+      ahead: future.filter((x) => x.paid > 0),
       payments: payments.filter((p) => p.date >= from).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt),
       charged: months.reduce((n, l) => n + l.total, 0),
       paid: months.reduce((n, l) => n + l.covered, 0),
@@ -45,7 +52,8 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
 
   async function send() {
     const s = await loadSettings();
-    const how = await sendText(m.phone, paymentReport(m, data!.months, data!.payments, data!.ahead, period, s));
+    const dates = await personalDates(m.id!, [...data!.months.map((l) => l.month), ...data!.coming.map((x) => x.month)]);
+    const how = await sendText(m.phone, paymentReport(m, data!.months, data!.payments, data!.coming, period, s, dates));
     if (how === 'copied') ui.toast('הפירוט הועתק — אפשר להדביק בכל הודעה');
   }
 

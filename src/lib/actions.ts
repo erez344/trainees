@@ -223,6 +223,7 @@ export async function restoreGroup(id: number) {
 // ---------------------------------------------------------------------------
 
 export async function saveSession(s: Session) {
+  const months = [s.date.slice(0, 7)];
   if (s.id == null) {
     await db.sessions.add(s);
   } else {
@@ -230,9 +231,11 @@ export async function saveSession(s: Session) {
     await db.sessions.put({ ...s, edited: s.ruleId != null ? 1 : s.edited });
     if (before && before.date !== s.date) {
       await db.attendance.where('sessionId').equals(s.id).modify({ date: s.date });
+      months.push(before.date.slice(0, 7));
     }
   }
-  await syncCharges();
+  // A session in a month that already passed changes what is owed for that month too.
+  await syncCharges(...months);
 }
 
 // ---------------------------------------------------------------------------
@@ -371,13 +374,38 @@ export async function deletePayment(p: Payment): Promise<() => Promise<void>> {
 /** Uses the member's credit for what is open now. */
 export const spendCredit = (memberId: number) => applyCredit(memberId, todayISO());
 
-export async function editCharge(c: Charge, amount: number, label: string) {
-  await db.charges.put({ ...c, amount, label, locked: 1 });
+/** How much of an item was paid already. */
+const paidOn = (c: Charge) => round2(c.paid === 1 ? Math.max(c.part ?? 0, c.amount) : c.part ?? 0);
+
+/** Money that was paid for something no longer charged goes back to the member, and pays what's open. */
+async function giveBack(memberId: number, amount: number) {
+  if (amount <= 0) return;
+  const m = await db.members.get(memberId);
+  await db.members.update(memberId, { credit: round2((m?.credit ?? 0) + amount) });
+  await applyCredit(memberId, todayISO());
 }
 
+/** Change an item's amount (a discount, half a month…). Paid already and now lower → the rest goes back. */
+export async function editCharge(c: Charge, amount: number, label: string, month = c.month): Promise<() => Promise<void>> {
+  const before = await db.charges.where('memberId').equals(c.memberId).toArray();
+  const credit = (await db.members.get(c.memberId))?.credit ?? 0;
+  const paid = paidOn(c);
+  const next: Charge = { ...c, amount, label, month: c.kind === 'manual' ? month : c.month, locked: 1 };
+  if (paid > 0 && amount < paid) Object.assign(next, { part: amount, paid: 1, fromCredit: Math.min(c.fromCredit ?? 0, amount) });
+  else if (paid > 0) Object.assign(next, { part: paid, paid: amount <= paid + 0.001 ? 1 : 0 });
+  await db.charges.put(next);
+  if (paid > amount) await giveBack(c.memberId, round2(paid - amount));
+  return async () => {
+    await db.charges.bulkPut(before);
+    await db.members.update(c.memberId, { credit });
+  };
+}
+
+/** A one-off charge, for any month (a past one, this one or a coming one). */
 export async function addManualCharge(memberId: number, label: string, amount: number, month = currentMonth()) {
+  const key = `x:${memberId}:${Date.now()}`;
   await db.charges.add({
-    key: `x:${memberId}:${Date.now()}`,
+    key,
     memberId,
     month,
     kind: 'manual',
@@ -389,14 +417,21 @@ export async function addManualCharge(memberId: number, label: string, amount: n
     paidAt: null,
     createdAt: Date.now(),
   });
+  // Money paid ahead pays it by itself.
+  if (((await db.members.get(memberId))?.credit ?? 0) > 0) await applyCredit(memberId, todayISO(), (c) => c.key === key);
 }
 
 export async function deleteCharge(c: Charge): Promise<() => Promise<void>> {
+  const before = await db.charges.where('memberId').equals(c.memberId).toArray();
+  const credit = (await db.members.get(c.memberId))?.credit ?? 0;
   // Automatic charges are kept at 0 (locked) so they don't come back by themselves.
   if (c.kind === 'manual' || c.kind === 'punch') await db.charges.delete(c.key);
-  else await db.charges.put({ ...c, amount: 0, locked: 1 });
+  else await db.charges.put({ ...c, amount: 0, locked: 1, part: 0, fromCredit: 0, paid: 0 });
+  // What was paid for it isn't lost: it goes to what's open, or the coming months.
+  await giveBack(c.memberId, paidOn(c));
   return async () => {
-    await db.charges.put(c);
+    await db.charges.bulkPut(before);
+    await db.members.update(c.memberId, { credit });
   };
 }
 

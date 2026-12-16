@@ -5,7 +5,7 @@ import { PaymentRow } from '../components/PaymentRow';
 import { Sheet } from '../components/Sheet';
 import { db, type Charge, type PayMethod } from '../db';
 import { markReminded, payItems, receivePayment } from '../lib/actions';
-import { coverText, coverage, due, isOverdue, isPaid, memberLedger, spread, type MonthCover } from '../lib/billing';
+import { coverText, coverage, due, isOverdue, isPaid, memberLedger, personalDates, spread, type MonthCover } from '../lib/billing';
 import { currentMonth, fullDate, monthLabel, monthName, todayISO } from '../lib/dates';
 import { fmtMoney, parseAmount, round2 } from '../lib/money';
 import { hasPhone, openWhatsApp, payMessage } from '../lib/messages';
@@ -135,7 +135,8 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   async function sendMessage() {
     if (!member || !ledger) return;
     const s = await loadSettings();
-    openWhatsApp(member.phone, payMessage(member, ledger.open, s));
+    const dates = await personalDates(member.id!, ledger.open.map((l) => l.month));
+    openWhatsApp(member.phone, payMessage(member, ledger.open, s, dates));
     const late = ledger.open.some((l) => isOverdue(l.month, s.payDay, s.graceDays));
     await markReminded(member.id!, late ? 'debt' : 'pay');
   }

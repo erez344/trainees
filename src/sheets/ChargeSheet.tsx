@@ -20,7 +20,7 @@ export function ChargeSheet({ closing, onClose, memberId, charge }: Props) {
 
   async function save() {
     if (!valid) return;
-    if (charge) await editCharge(charge, n, label.trim());
+    if (charge) await editCharge(charge, n, label.trim(), month);
     else await addManualCharge(memberId, label.trim(), n, month);
     onClose();
     ui.toast('נשמר');
@@ -32,7 +32,9 @@ export function ChargeSheet({ closing, onClose, memberId, charge }: Props) {
     ui.toast(charge!.kind === 'manual' || charge!.kind === 'punch' ? 'החיוב נמחק' : `החיוב בוטל ל${monthLabel(charge!.month)}`, { label: 'ביטול', run: undo });
   }
 
-  const months = [shiftMonth(currentMonth(), -2), shiftMonth(currentMonth(), -1), currentMonth()];
+  // A year back and a year ahead.
+  const months = Array.from({ length: 25 }, (_, i) => shiftMonth(currentMonth(), i - 12));
+  const canPickMonth = !charge || charge.kind === 'manual';
 
   return (
     <Sheet
@@ -55,15 +57,16 @@ export function ChargeSheet({ closing, onClose, memberId, charge }: Props) {
           <p className="hint">חיוב אוטומטי. שינוי כאן (למשל הנחה או חצי חודש) חל רק על {monthLabel(charge.month)}; המחיר הקבוע לא משתנה. 0 = בלי חיוב החודש.</p>
         )}
       </label>
-      {!charge && (
-        <>
-          <span className="label">לחודש</span>
-          <div className="chips" style={{ marginBottom: 16 }}>
+      {canPickMonth && (
+        <label className="field">
+          <span className="label">לאיזה חודש</span>
+          <select className="input" value={month} onChange={(e) => setMonth(e.target.value)}>
             {months.map((m) => (
-              <button key={m} className="pick" aria-pressed={month === m} onClick={() => setMonth(m)}>{monthLabel(m)}</button>
+              <option key={m} value={m}>{monthLabel(m)}{m === currentMonth() ? ' (החודש)' : ''}</option>
             ))}
-          </div>
-        </>
+          </select>
+          {month > currentMonth() && <p className="hint">יופיע לתשלום ב{monthLabel(month)}. אם שולם מראש, הוא ייסגר מהכסף ששולם.</p>}
+        </label>
       )}
       {charge && (
         <button className="btn btn-danger btn-block" onClick={remove}>

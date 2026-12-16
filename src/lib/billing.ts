@@ -58,9 +58,15 @@ function planCharges(
 
 let syncing: Promise<void> | null = null;
 let again = false;
+/** Past months whose sessions changed: their per-session charge is recounted on the next sync. */
+const touched = new Set<string>();
 
-/** Bring charges up to date. Safe to call often; concurrent calls are merged. */
-export function syncCharges(): Promise<void> {
+/**
+ * Bring charges up to date. Safe to call often; concurrent calls are merged.
+ * `months`: past months where a session was added, moved or removed.
+ */
+export function syncCharges(...months: string[]): Promise<void> {
+  for (const m of months) touched.add(m);
   if (syncing) {
     again = true;
     return syncing;
@@ -79,6 +85,7 @@ export function syncCharges(): Promise<void> {
 async function doSync() {
   const month = currentMonth();
   const added: Charge[] = [];
+  const refunds = new Map<number, number>();
   const settings = await loadSettings();
   const billedThrough = await getSetting<string | null>('billedThrough', null);
 
@@ -113,12 +120,65 @@ async function doSync() {
       }
     }
 
+    /**
+     * Personal training paid per session follows the sessions of the month — also after it was
+     * paid: one more session → that much more to pay; one less → the money goes back to credit.
+     */
+    async function syncSessions(m: string, ps: Map<number, Session[]>) {
+      const charges = await db.charges.where('month').equals(m).toArray();
+      const legacy = new Set(charges.filter((c) => c.kind === 'session').map((c) => c.memberId));
+      const have = new Map(charges.filter((c) => c.key.startsWith('ps:')).map((c) => [c.key, c]));
+      const want = new Map<string, Omit<Charge, 'createdAt'>>();
+      for (const mem of members) {
+        if (legacy.has(mem.id!)) continue; // charged session by session by an older version
+        const c = plan(mem, m, ps).find((x) => x.key.startsWith('ps:'));
+        if (c) want.set(c.key, c);
+      }
+      const put: Charge[] = [];
+      const del: string[] = [];
+      for (const key of new Set([...have.keys(), ...want.keys()])) {
+        const c = have.get(key);
+        const d = want.get(key);
+        if (c?.locked) continue;
+        const amount = d?.amount ?? 0;
+        if (!c) {
+          const n: Charge = { ...d!, paid: 0, paidAt: null, createdAt: now };
+          put.push(n);
+          added.push(n);
+          continue;
+        }
+        const label = d?.label ?? c.label;
+        if (Math.abs(c.amount - amount) < 0.001 && c.label === label) continue;
+        const paidSoFar = round2(c.paid === 1 ? Math.max(c.part ?? 0, c.amount) : c.part ?? 0);
+        if (paidSoFar <= 0) {
+          if (amount > 0) put.push({ ...c, amount, label });
+          else del.push(key);
+        } else if (amount >= paidSoFar - 0.001) {
+          const full = amount <= paidSoFar + 0.001;
+          put.push({ ...c, amount, label, part: paidSoFar, paid: full ? 1 : 0 });
+        } else {
+          const back = round2(paidSoFar - amount);
+          put.push({ ...c, amount, label, part: amount, paid: 1, fromCredit: round2(Math.max(0, (c.fromCredit ?? 0) - back)) });
+          refunds.set(c.memberId, round2((refunds.get(c.memberId) ?? 0) + back));
+        }
+      }
+      if (del.length) await db.charges.bulkDelete(del);
+      if (put.length) await db.charges.bulkPut(put);
+    }
+
+    // Past months where sessions changed.
+    for (const m of [...touched]) {
+      touched.delete(m);
+      if (m < month) await syncSessions(m, await personalBy(m));
+    }
+
     // Current month: follow the plan.
     const ps = await personalBy(month);
+    await syncSessions(month, ps);
     const desired = new Map<string, Omit<Charge, 'createdAt'>>();
-    for (const mem of members) for (const c of plan(mem, month, ps)) desired.set(c.key, c);
+    for (const mem of members) for (const c of plan(mem, month, ps)) if (!c.key.startsWith('ps:')) desired.set(c.key, c);
     const monthCharges = await db.charges.where('month').equals(month).toArray();
-    const current = monthCharges.filter((c) => AUTO.includes(c.kind));
+    const current = monthCharges.filter((c) => AUTO.includes(c.kind) && !c.key.startsWith('ps:'));
     const have = new Map(current.map((c) => [c.key, c]));
     const del: string[] = [];
     const put: Charge[] = [];
@@ -142,12 +202,18 @@ async function doSync() {
 
   if (billedThrough !== shiftMonth(month, -1)) await setSetting('billedThrough', shiftMonth(month, -1));
 
+  // Money paid for sessions that are no longer there: back to the member's credit.
+  for (const [memberId, back] of refunds) {
+    const m = await db.members.get(memberId);
+    await db.members.update(memberId, { credit: round2((m?.credit ?? 0) + back) });
+  }
   // Money paid in advance covers new items by itself (e.g. next month's subscription).
   const newKeys = new Set(added.map((c) => c.key));
   for (const memberId of new Set(added.map((c) => c.memberId))) {
     const m = await db.members.get(memberId);
     if (m?.credit && m.credit > 0) await applyCredit(memberId, todayISO(), (c) => newKeys.has(c.key));
   }
+  for (const memberId of refunds.keys()) await applyCredit(memberId, todayISO());
 }
 
 /** What is still to pay on an item. */
@@ -249,8 +315,10 @@ const KIND_ORDER: Record<ChargeKind, number> = { group: 0, personal: 1, nutritio
 
 export const isPaid = (c: Charge) => c.paid === 1 || c.amount <= 0;
 
+/** What is owed so far: months up to this one (a charge set for a coming month waits for it). */
 export function buildLedger(charges: Charge[]): Ledger {
-  const sorted = [...charges].sort(
+  const cur = currentMonth();
+  const sorted = charges.filter((c) => c.month <= cur).sort(
     (a, b) => a.month.localeCompare(b.month) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.createdAt - b.createdAt,
   );
   const byMonth = new Map<string, MonthLine>();
@@ -332,6 +400,10 @@ export interface MonthForecast {
   prepaid: number;
 }
 
+/** How much of these items is paid already (a charge for a coming month can be paid ahead). */
+const paidOf = (items: Omit<Charge, 'createdAt'>[]) =>
+  round2(items.reduce((n, c) => n + (c.paid === 1 ? Math.max(0, c.amount) : c.part ?? 0), 0));
+
 /** The sessions a month will have: what already exists plus what the weekly schedules will add. */
 async function sessionsOf(month: string): Promise<Session[]> {
   const [first, last] = monthRange(month);
@@ -366,6 +438,26 @@ async function sessionsOf(month: string): Promise<Session[]> {
         billing: p ? p.type : null, price: p?.type === 'perSession' ? p.price : null,
       });
     }
+  }
+  return out;
+}
+
+/**
+ * A member's personal sessions in each of these months, by date — the ones that happened or are
+ * set (past and this month), and the ones the weekly schedule will bring (coming months).
+ * Free trials and cancelled sessions aren't listed.
+ */
+export async function personalDates(memberId: number, months: string[]): Promise<Map<string, Session[]>> {
+  const cur = currentMonth();
+  const out = new Map<string, Session[]>();
+  for (const month of new Set(months)) {
+    const [first, last] = monthRange(month);
+    const list =
+      month > cur
+        ? (await sessionsOf(month)).filter((s) => s.memberId === memberId)
+        : await db.sessions.where('date').between(first, last, true, true).filter((s) => s.memberId === memberId && s.status === 'ok').toArray();
+    const mine = list.filter((s) => s.kind === 'personal' && !s.trial).sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+    if (mine.length) out.set(month, mine);
   }
   return out;
 }
@@ -411,8 +503,10 @@ export async function forecast(months: string[]): Promise<MonthForecast[]> {
       const total = round2(items.reduce((n, c) => n + c.amount, 0));
       if (total <= 0) continue;
       const credit = left.get(m.id!) ?? 0;
-      const prepaid = Math.min(credit, total);
-      left.set(m.id!, round2(credit - prepaid));
+      const paidBefore = paidOf(items);
+      const use = Math.min(credit, round2(total - paidBefore));
+      const prepaid = round2(paidBefore + use);
+      left.set(m.id!, round2(credit - use));
       rows.push({ member: m, items, total, prepaid });
     }
     rows.sort((a, b) => a.member.name.localeCompare(b.member.name, 'he'));
@@ -462,9 +556,10 @@ export async function coverage(memberId: number, ahead = 12): Promise<MonthCover
   for (const c of coming) {
     const total = c.row?.total ?? 0;
     if (total <= 0) continue;
-    const use = Math.min(money, total);
+    const already = paidOf(c.row!.items);
+    const use = Math.min(money, round2(total - already));
     money = round2(money - use);
-    out.push({ month: c.month, total, paid: use, future: true });
+    out.push({ month: c.month, total, paid: round2(already + use), future: true });
   }
   return out;
 }

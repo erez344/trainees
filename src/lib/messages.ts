@@ -1,7 +1,7 @@
-import type { Group, Member, Payment } from '../db';
+import type { Charge, Group, Member, Payment, Session } from '../db';
 import type { AttendanceLine } from './attendance';
 import { due, type MonthCover, type MonthLine } from './billing';
-import { dayLabel, fullDate, monthName } from './dates';
+import { WEEKDAYS_SHORT, dayLabel, fullDate, monthName, parseISO, shortDate } from './dates';
 import { fmtMoney, countText } from './money';
 import type { AppSettings, Templates } from './settings';
 
@@ -24,12 +24,26 @@ export const PLACEHOLDERS: Record<keyof Templates, string[]> = {
 
 const sign = (s: AppSettings) => [s.signature, s.businessName].filter(Boolean).join(' · ');
 
+/** Personal sessions of a month, by month (see billing.personalDates). */
+export type SessionDates = Map<string, Session[]>;
+
+/** "א׳ 6.12, ג׳ 8.12, א׳ 13.12" */
+const datesLine = (list: Session[]) => list.map((x) => `${WEEKDAYS_SHORT[parseISO(x.date).getDay()]} ${shortDate(x.date)}`).join(', ');
+
+/** Under a personal-training item: the dates of its sessions. */
+function withDates(line: string, c: Pick<Charge, 'kind' | 'month'>, dates?: SessionDates): string {
+  const list = c.kind === 'personal' ? dates?.get(c.month) : undefined;
+  return list?.length ? `${line}\n   ${datesLine(list)}` : line;
+}
+
 /** Asks for exactly the items that are still open (one month or several). */
-export function payMessage(m: Member, lines: MonthLine[], s: AppSettings): string {
+export function payMessage(m: Member, lines: MonthLine[], s: AppSettings, dates?: SessionDates): string {
   const open = lines.filter((l) => l.unpaid.length);
   const several = open.length > 1;
   const details = open.flatMap((l) =>
-    l.unpaid.map((c) => `• ${c.label}${several ? ` (${monthName(l.month)})` : ''}: ${fmtMoney(due(c))}${c.part ? ` (נשאר מתוך ${fmtMoney(c.amount)})` : ''}`),
+    l.unpaid.map((c) =>
+      withDates(`• ${c.label}${several ? ` (${monthName(l.month)})` : ''}: ${fmtMoney(due(c))}${c.part ? ` (נשאר מתוך ${fmtMoney(c.amount)})` : ''}`, c, dates),
+    ),
   );
   const owed = open.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
   const names = open.map((l) => monthName(l.month));
@@ -100,20 +114,26 @@ export function periodStart(p: Period): string {
 
 const periodText = (p: Period) => (p === 'month' ? 'החודש' : p === '3m' ? '3 החודשים האחרונים' : 'מאז שהתחלת');
 
+/** A coming month: what it will charge and how much of it is paid ahead. */
+export interface ComingMonth extends MonthCover {
+  items: Omit<Charge, 'createdAt'>[];
+}
+
 export function paymentReport(
   m: Member,
   lines: MonthLine[],
   payments: Payment[],
-  ahead: MonthCover[],
+  coming: ComingMonth[],
   period: Period,
   s: AppSettings,
+  dates?: SessionDates,
 ): string {
   const out: string[] = [`היי ${firstName(m.name)},`, `פירוט התשלומים שלך (${periodText(period)}):`];
-  for (const l of lines) {
+  for (const l of [...lines].reverse()) {
     out.push('', `*${monthName(l.month)}*`);
     for (const c of l.charges.filter((c) => c.amount > 0)) {
       const st = c.paid === 1 || c.amount <= 0 ? `✓ שולם${c.paidAt ? ` ב־${fullDate(c.paidAt)}` : ''}` : c.part ? `שולם ${fmtMoney(c.part)}, נשאר ${fmtMoney(due(c))}` : '✗ לא שולם';
-      out.push(`• ${c.label}: ${fmtMoney(c.amount)} — ${st}`);
+      out.push(withDates(`• ${c.label}: ${fmtMoney(c.amount)} — ${st}`, c, dates));
     }
   }
   if (payments.length) {
@@ -122,10 +142,13 @@ export function paymentReport(
   }
   const owed = lines.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
   out.push('', owed > 0 ? `נשאר לתשלום: ${fmtMoney(owed)}` : 'הכול שולם, תודה! ✓');
-  if (ahead.length) {
-    out.push('', '*שולם מראש*');
-    for (const x of ahead)
-      out.push(`• ${monthName(x.month)}: ${x.paid >= x.total - 0.001 ? `✓ שולם (${fmtMoney(x.total)})` : `שולם ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)}`}`);
+  if (coming.length) {
+    out.push('', '*החודשים הבאים*');
+    for (const x of coming) {
+      const st = x.paid >= x.total - 0.001 ? '✓ שולם מראש' : x.paid > 0 ? `שולם מראש ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)}` : 'עוד לא שולם';
+      out.push('', `*${monthName(x.month)}* · ${fmtMoney(x.total)} — ${st}`);
+      for (const c of x.items.filter((c) => c.amount > 0)) out.push(withDates(`• ${c.label}: ${fmtMoney(c.amount)}`, c, dates));
+    }
   }
   const sig = sign(s);
   if (sig) out.push('', sig);
