@@ -1,4 +1,4 @@
-import Dexie, { type DBCore, type Table } from 'dexie';
+import Dexie, { type DBCore, type Table, type Transaction } from 'dexie';
 
 /** How a member pays for personal training. */
 export type PersonalType = 'perSession' | 'monthly' | 'punch';
@@ -152,6 +152,8 @@ export interface Payment {
   amount: number;
   method: PayMethod;
   note: string;
+  /** a payment made by ticking items as paid: which items, and how much went to each */
+  covers?: { key: string; amount: number }[];
   createdAt: number;
 }
 
@@ -225,13 +227,52 @@ class TraineesDB extends Dexie {
           for (const c of list) {
             const paid = c.amount > 0 && left >= c.amount - 0.001;
             if (paid) left -= c.amount;
-            updates.push({ ...c, paid: paid ? 1 : 0, paidAt: paid ? lastDate : null });
+            // Paid from a recorded payment (so v3 below doesn't count it twice).
+            updates.push({ ...c, paid: paid ? 1 : 0, paidAt: paid ? lastDate : null, ...(paid ? { part: c.amount, fromCredit: c.amount } : {}) });
           }
         }
         if (updates.length) await tx.table('charges').bulkPut(updates);
       });
+    // v3: ticking an item as paid now records a payment, so it can be fixed or cancelled.
+    // Items ticked before that get one: one payment per member and date, for what the tick paid.
+    this.version(3)
+      .stores({})
+      .upgrade(ticksToPayments);
   }
 }
+
+/** v3 upgrade (exported only so it can be tested on a scratch database). */
+export async function ticksToPayments(tx: Transaction) {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const charges = (await tx.table('charges').toArray()) as Charge[];
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const groups = new Map<string, { memberId: number; date: string; items: { c: Charge; share: number }[] }>();
+  for (const c of charges) {
+    if (c.paid !== 1 || c.amount <= 0) continue;
+    const share = r2(c.amount - (c.part ?? 0));
+    if (share <= 0.001) continue;
+    const date = c.paidAt || today;
+    const k = `${c.memberId}|${date}`;
+    (groups.get(k) ?? groups.set(k, { memberId: c.memberId, date, items: [] }).get(k)!).items.push({ c, share });
+  }
+  const updates: Charge[] = [];
+  for (const g of groups.values()) {
+    await tx.table('payments').add({
+      memberId: g.memberId,
+      amount: r2(g.items.reduce((n, x) => n + x.share, 0)),
+      date: g.date,
+      method: 'other',
+      note: g.items.map((x) => `${x.c.label} (${HE_MONTHS[Number(x.c.month.slice(5, 7)) - 1]})`).join(', '),
+      covers: g.items.map((x) => ({ key: x.c.key, amount: x.share })),
+      createdAt: Date.now(),
+    } satisfies Payment);
+    for (const x of g.items) updates.push({ ...x.c, part: x.c.amount, fromCredit: r2((x.c.fromCredit ?? 0) + x.share) });
+  }
+  if (updates.length) await tx.table('charges').bulkPut(updates);
+}
+
+const HE_MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
 
 export const db = new TraineesDB();
 

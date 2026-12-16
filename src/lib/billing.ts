@@ -185,22 +185,17 @@ export async function applyCredit(memberId: number, date: string, only?: (c: Cha
  * The opposite of applyCredit: money that turns out not to have been received (a payment was
  * cancelled or made smaller). It comes out of the unused credit first, then off the items it
  * paid — newest first, so the oldest months stay paid. Items ticked as paid by hand stay paid.
+ * `first`: items this money was for (a payment made by ticking them) — they are reopened first.
  */
-export async function takeBack(memberId: number, amount: number): Promise<void> {
+export async function takeBack(memberId: number, amount: number, first: string[] = []): Promise<void> {
   await db.transaction('rw', db.members, db.charges, async () => {
-    const m = await db.members.get(memberId);
-    const credit = round2(m?.credit ?? 0);
     let left = round2(amount);
-    const fromCredit = Math.min(credit, left);
-    left = round2(left - fromCredit);
-    await db.members.update(memberId, { credit: round2(credit - fromCredit) });
-    if (left <= 0) return;
     const funded = (await db.charges.where('memberId').equals(memberId).toArray())
       .filter((c) => (c.fromCredit ?? 0) > 0)
       .sort((a, b) => b.month.localeCompare(a.month) || KIND_ORDER[b.kind] - KIND_ORDER[a.kind] || b.createdAt - a.createdAt);
     const put: Charge[] = [];
-    for (const c of funded) {
-      if (left <= 0) break;
+    const off = (c: Charge) => {
+      if (left <= 0) return;
       const take = Math.min(left, c.fromCredit!);
       const byHand = c.paid === 1 && (c.part ?? 0) < c.amount - 0.001;
       put.push({
@@ -211,7 +206,15 @@ export async function takeBack(memberId: number, amount: number): Promise<void> 
         paidAt: byHand ? c.paidAt ?? null : null,
       });
       left = round2(left - take);
-    }
+    };
+    for (const c of funded) if (first.includes(c.key)) off(c);
+    // Then money not used yet, then what it paid, newest first.
+    const m = await db.members.get(memberId);
+    const credit = round2(m?.credit ?? 0);
+    const fromCredit = Math.min(credit, left);
+    left = round2(left - fromCredit);
+    await db.members.update(memberId, { credit: round2(credit - fromCredit) });
+    for (const c of funded) if (!first.includes(c.key)) off(c);
     if (put.length) await db.charges.bulkPut(put);
   });
 }

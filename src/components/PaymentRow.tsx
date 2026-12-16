@@ -14,7 +14,7 @@ export function PaymentRow({ p }: { p: Payment }) {
     <button className="row" style={{ minHeight: 48 }} aria-label={`תשלום ${fmtMoney(p.amount)} מ־${fullDate(p.date)} — עריכה`} {...press}>
       <div className="time-col" style={{ width: 'auto' }}>{fullDate(p.date)}</div>
       <div className="row-main">
-        <div className="row-sub">{METHOD_LABEL[p.method]}</div>
+        <div className="row-sub">{p.covers && p.method === 'other' ? 'סומן כשולם' : METHOD_LABEL[p.method]}</div>
         {p.note && <div className="row-sub" style={{ fontSize: 12 }}>עבור: {p.note}</div>}
       </div>
       <span className="amount num" style={{ color: 'var(--ok)' }}>{fmtMoney(p.amount)}</span>

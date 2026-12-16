@@ -118,7 +118,7 @@ export function paymentReport(
   }
   if (payments.length) {
     out.push('', '*תשלומים שהתקבלו*');
-    for (const p of payments) out.push(`• ${fullDate(p.date)}: ${fmtMoney(p.amount)} (${METHOD_TEXT[p.method]})${p.note ? ` — עבור ${p.note}` : ''}`);
+    for (const p of payments) out.push(`• ${fullDate(p.date)}: ${fmtMoney(p.amount)}${p.method === 'other' ? '' : ` (${METHOD_TEXT[p.method]})`}${p.note ? ` — עבור ${p.note}` : ''}`);
   }
   const owed = lines.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
   out.push('', owed > 0 ? `נשאר לתשלום: ${fmtMoney(owed)}` : 'הכול שולם, תודה! ✓');
