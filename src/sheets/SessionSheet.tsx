@@ -8,6 +8,7 @@ import { saveAttendance, saveSession } from '../lib/actions';
 import { WEEKDAYS, daysBetween, parseISO, relativeDayLabel, todayISO } from '../lib/dates';
 import { fmtMoney } from '../lib/money';
 import { removeSession, rosterFor, sessionLabel } from '../lib/schedule';
+import { useLongPress } from '../lib/useLongPress';
 import { useUI } from '../ui';
 
 interface Props { closing: boolean; onClose: () => void; sessionId: number }
@@ -122,32 +123,23 @@ export function SessionSheet({ closing, onClose, sessionId }: Props) {
               </button>
             )}
           </div>
+          {people.length > 0 && <p className="hint" style={{ marginTop: -4, marginBottom: 10 }}>לחיצה מסמנת הגעה. לחיצה ארוכה פותחת את פרטי המתאמן.</p>}
           {future && daysBetween(today, s.date) > 0 && (
             <p className="hint" style={{ marginTop: -4, marginBottom: 10 }}>האימון עוד לא התקיים — אפשר לסמן כבר עכשיו או ביום עצמו.</p>
           )}
           <div className="list" style={{ marginBottom: 12 }}>
             {people.length === 0 && <div className="list-empty">אין מתאמנים בקבוצה בתאריך הזה.</div>}
-            {people.map((m) => {
-              const on = set.has(m.id!);
-              return (
-                <button
-                  key={m.id}
-                  className={`att-row${!on && s.taken ? ' absent' : ''}`}
-                  role="checkbox"
-                  aria-checked={on}
-                  onClick={() => toggle(m.id!)}
-                >
-                  <Avatar name={m.name} size="sm" />
-                  <span className="row-main">
-                    <span className="row-title">
-                      {m.name}
-                      {data.guests!.has(m.id!) && <span className="chip outline">אורח/ת</span>}
-                    </span>
-                  </span>
-                  <span className="check"><CheckIcon size={18} weight="bold" /></span>
-                </button>
-              );
-            })}
+            {people.map((m) => (
+              <AttendanceRow
+                key={m.id}
+                name={m.name}
+                on={set.has(m.id!)}
+                absent={!set.has(m.id!) && !!s.taken}
+                guest={data.guests!.has(m.id!)}
+                onToggle={() => toggle(m.id!)}
+                onLong={() => ui.open({ type: 'member', memberId: m.id! })}
+              />
+            ))}
           </div>
           {s.kind === 'group' && data.others!.length > 0 && (
             <label className="slot" style={{ paddingInlineStart: 12 }}>
@@ -173,5 +165,29 @@ export function SessionSheet({ closing, onClose, sessionId }: Props) {
         </button>
       </div>
     </Sheet>
+  );
+}
+
+/** One person in the attendance list: tap = came / didn't, long press = their details. */
+function AttendanceRow({ name, on, absent, guest, onToggle, onLong }: {
+  name: string;
+  on: boolean;
+  absent: boolean;
+  guest: boolean;
+  onToggle: () => void;
+  onLong: () => void;
+}) {
+  const press = useLongPress(onLong, onToggle);
+  return (
+    <button className={`att-row${absent ? ' absent' : ''}`} role="checkbox" aria-checked={on} {...press}>
+      <Avatar name={name} size="sm" />
+      <span className="row-main">
+        <span className="row-title">
+          {name}
+          {guest && <span className="chip outline">אורח/ת</span>}
+        </span>
+      </span>
+      <span className="check"><CheckIcon size={18} weight="bold" /></span>
+    </button>
   );
 }

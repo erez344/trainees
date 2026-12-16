@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  CaretLeftIcon,
+  ListChecksIcon,
   ArrowCounterClockwiseIcon,
   CoinsIcon,
   ForkKnifeIcon,
@@ -19,10 +21,11 @@ import { db } from '../db';
 import { deleteMember, freezeMember, memberBack, memberLeft, unfreezeMember } from '../lib/actions';
 import { punchLeft } from '../lib/alerts';
 import { isPaid, memberLedger } from '../lib/billing';
-import { addDays, currentMonth, daysBetween, durationSince, fullDate, monthLabel, relativeDayLabel, todayISO } from '../lib/dates';
+import { currentMonth, daysBetween, durationSince, fullDate, monthLabel, relativeDayLabel, todayISO } from '../lib/dates';
 import { hasPhone, openWhatsApp } from '../lib/messages';
 import { countText, fmtMoney } from '../lib/money';
 import { activeSlots, membershipOn } from '../lib/schedule';
+import { attendanceRate, memberAttendance } from '../lib/attendance';
 import { useSettings } from '../lib/settings';
 import { planText, slotsText } from '../screens/Members';
 import { useUI } from '../ui';
@@ -39,18 +42,16 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
     const m = await db.members.get(memberId);
     if (!m) return { m: null };
     const today = todayISO();
-    const [ms, groups, ledger, att, slots, cards, next] = await Promise.all([
+    const [ms, groups, ledger, monthLines, slots, cards, next] = await Promise.all([
       db.memberships.where('memberId').equals(memberId).toArray(),
       db.groups.toArray(),
       memberLedger(memberId),
-      db.attendance.where('[memberId+date]').between([memberId, ''], [memberId, '￿']).toArray(),
+      memberAttendance(memberId, `${currentMonth()}-01`, today),
       activeSlots({ memberId }),
       db.punchCards.where('memberId').equals(memberId).toArray(),
       db.sessions.where('memberId').equals(memberId).filter((s) => s.kind === 'personal' && s.status === 'ok' && s.date >= today).toArray(),
     ]);
     const gById = new Map(groups.map((g) => [g.id!, g]));
-    const monthAtt = att.filter((a) => a.date.startsWith(currentMonth()));
-    const last30 = att.filter((a) => a.date >= addDays(today, -30));
     next.sort((a, b) => (a.date === b.date ? a.start.localeCompare(b.start) : a.date.localeCompare(b.date)));
     return {
       m,
@@ -60,10 +61,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
         .filter((r) => r.g),
       pastGroups: ms.filter((x) => x.until && x.until < today).map((x) => ({ x, g: gById.get(x.groupId) })),
       ledger,
-      recent: att.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 24).reverse(),
-      monthPresent: monthAtt.filter((a) => a.present).length,
-      rate: last30.length ? Math.round((last30.filter((a) => a.present).length / last30.length) * 100) : null,
-      totalPresent: att.filter((a) => a.present).length,
+      month: attendanceRate(monthLines),
       slots,
       punch: m.personal?.type === 'punch' ? { left: await punchLeft(memberId), cards } : null,
       next: next[0],
@@ -208,16 +206,33 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
       <div className="section-head"><h3 className="section-title">נוכחות</h3></div>
       <div className="panel">
         <div className="kv"><span>הגיע/ה לאחרונה</span><span>{seenText}</span></div>
-        <div className="kv"><span>החודש</span><span className="num">{countText(data.monthPresent)}</span></div>
-        <div className="kv"><span>30 הימים האחרונים</span><span className="num">{data.rate == null ? '—' : <><span className="ltr">{data.rate}%</span> הגעה</>}</span></div>
-        <div className="kv"><span>סה״כ מאז שהתחיל/ה</span><span className="num">{countText(data.totalPresent)}</span></div>
-        {data.recent.length > 0 && (
-          <div className="sub-row" style={{ paddingTop: 10 }}>
-            <div className="history" aria-label="אימונים אחרונים: ירוק הגיע, אדום לא הגיע">
-              {data.recent.map((a) => <i key={a.key} className={a.present ? 'p' : 'a'} title={`${fullDate(a.date)} · ${a.present ? 'הגיע/ה' : 'לא הגיע/ה'}`} />)}
-            </div>
+        <div className="kv">
+          <span>אימונים החודש</span>
+          <span className="num">
+            {data.month.held === 0 ? 'עדיין לא היו' : `הגיע/ה ל־${data.month.came} מתוך ${data.month.held}`}
+          </span>
+        </div>
+        <div className="kv">
+          <span>אחוז הגעה החודש</span>
+          <span className="num">
+            {data.month.rate == null ? '—' : <span className="ltr" style={{ color: data.month.rate < 50 ? 'var(--bad)' : undefined }}>{data.month.rate}%</span>}
+          </span>
+        </div>
+        {(data.month.unmarked > 0 || data.month.extra > 0) && (
+          <div className="sub-row" style={{ paddingTop: 0 }}>
+            <p className="hint" style={{ margin: 0 }}>
+              {[
+                data.month.unmarked > 0 ? `${data.month.unmarked === 1 ? 'באימון אחד' : `ב־${data.month.unmarked} אימונים`} עוד לא סומנה נוכחות (לא נכנס לאחוז)` : '',
+                data.month.extra > 0 ? `הגיע/ה גם ל־${countText(data.month.extra)} נוספים (השלמה)` : '',
+              ].filter(Boolean).join(' · ')}
+            </p>
           </div>
         )}
+        <button className="row" style={{ minHeight: 48 }} onClick={() => ui.open({ type: 'attendance', memberId })}>
+          <ListChecksIcon size={20} className="muted" />
+          <div className="row-main"><div className="row-title">פירוט נוכחות מלא</div></div>
+          <CaretLeftIcon size={18} className="muted" />
+        </button>
       </div>
 
       {/* ------------------------------------------------ money history */}

@@ -8,6 +8,7 @@ export type SheetSpec =
   | { type: 'session'; sessionId: number }
   | { type: 'sessionEdit'; session?: Session; date?: string; groupId?: number; memberId?: number }
   | { type: 'member'; memberId: number }
+  | { type: 'attendance'; memberId: number }
   | { type: 'memberEdit'; member?: Member; groupId?: number; personal?: boolean }
   | { type: 'group'; groupId: number }
   | { type: 'groupEdit'; group?: Group }
