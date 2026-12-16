@@ -53,7 +53,8 @@ export function QueueSheet({ closing, onClose, kind }: Props) {
         list = a.debts.map(({ member: m, ledger, overdue, remindedAt }) => ({
           memberId: m.id!, name: m.name, phone: m.phone, amount: ledger.balance,
           detail: `${overdue.map((l) => monthName(l.month)).join(', ')}${remindedAt ? ' · כבר נשלחה תזכורת החודש' : ''}`,
-          text: debtMessage(m, ledger.balance, ledger.open, s),
+          // A new month on top of an old debt: one request listing everything, item by item.
+          text: ledger.open.some((l) => l.month === currentMonth()) ? payMessage(m, ledger.open, s) : debtMessage(m, ledger.balance, ledger.open, s),
         }));
       if (kind === 'absent')
         list = a.absent.map(({ member: m, days }) => ({

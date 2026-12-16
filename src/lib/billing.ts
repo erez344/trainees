@@ -1,5 +1,5 @@
 import { db, getSetting, setSetting, type Charge, type ChargeKind, type Group, type Member, type Membership, type Session } from '../db';
-import { currentMonth, monthName, monthRange, shiftMonth, todayISO } from './dates';
+import { addDays, currentMonth, monthName, monthRange, parseISO, shiftMonth, toISO, todayISO } from './dates';
 import { countText, fmtMoney, round2 } from './money';
 import { loadSettings } from './settings';
 import { membershipOn } from './schedule';
@@ -270,4 +270,129 @@ export const monthsList = (lines: MonthLine[]) => lines.map((l) => monthName(l.m
 
 export async function activeGroupIds(memberId: number, date = todayISO()): Promise<number[]> {
   return (await db.memberships.where('memberId').equals(memberId).toArray()).filter((x) => membershipOn(x, date)).map((x) => x.groupId);
+}
+
+// ---------------------------------------------------------------------------
+// Forecast — months that haven't started yet
+// ---------------------------------------------------------------------------
+// Nothing is written: future sessions come from the weekly schedules (plus any session already
+// created or moved by hand), and future items from each member's plan as it is today.
+
+export interface ForecastRow {
+  member: Member;
+  items: Omit<Charge, 'createdAt'>[];
+  total: number;
+  /** how much of this month is already covered by money paid in advance */
+  prepaid: number;
+}
+
+export interface MonthForecast {
+  month: string;
+  sessions: { total: number; group: number; personal: number; byGroup: Map<number, number> };
+  rows: ForecastRow[];
+  total: number;
+  prepaid: number;
+}
+
+/** The sessions a month will have: what already exists plus what the weekly schedules will add. */
+async function sessionsOf(month: string): Promise<Session[]> {
+  const [first, last] = monthRange(month);
+  const [existing, rules, groups, members] = await Promise.all([
+    db.sessions.where('date').between(first, last, true, true).toArray(),
+    db.rules.toArray(),
+    db.groups.toArray(),
+    db.members.toArray(),
+  ]);
+  const out = existing.filter((s) => s.status === 'ok');
+  const made = new Set(
+    (await db.sessions.where('date').between(addDays(first, -45), addDays(last, 45), true, true).toArray())
+      .filter((s) => s.ruleId != null && s.origDate >= first && s.origDate <= last).map((s) => `${s.ruleId}:${s.origDate}`),
+  );
+  const groupOk = new Set(groups.filter((g) => !g.archived).map((g) => g.id!));
+  const memberBy = new Map(members.map((m) => [m.id!, m]));
+  for (const r of rules) {
+    if (r.kind === 'group' ? !groupOk.has(r.groupId!) : memberBy.get(r.memberId!)?.status !== 'active') continue;
+    const from = r.from > first ? r.from : first;
+    const to = r.until && r.until < last ? r.until : last;
+    if (from > to) continue;
+    const d = parseISO(from);
+    while (d.getDay() !== r.weekday) d.setDate(d.getDate() + 1);
+    for (; toISO(d) <= to; d.setDate(d.getDate() + 7)) {
+      const iso = toISO(d);
+      if (made.has(`${r.id}:${iso}`)) continue;
+      const m = r.kind === 'personal' ? memberBy.get(r.memberId!) : undefined;
+      const p = m?.personal;
+      out.push({
+        kind: r.kind, groupId: r.groupId, memberId: r.memberId, date: iso, origDate: iso, start: r.start, end: r.end,
+        status: 'ok', ruleId: r.id!, edited: 0, taken: 0, note: '',
+        billing: p ? p.type : null, price: p?.type === 'perSession' ? p.price : null,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * What the next months will look like: sessions and, for each member, the items they'll be
+ * charged — with what their credit (paid in advance) already covers.
+ */
+export async function forecast(months: string[]): Promise<MonthForecast[]> {
+  const settings = await loadSettings();
+  const cur = currentMonth();
+  const [members, groupsArr, allMs, charges] = await Promise.all([db.members.toArray(), db.groups.toArray(), db.memberships.toArray(), db.charges.toArray()]);
+  const groups = new Map(groupsArr.map((g) => [g.id!, g]));
+  const msBy = new Map<number, Membership[]>();
+  for (const x of allMs) (msBy.get(x.memberId) ?? msBy.set(x.memberId, []).get(x.memberId)!).push(x);
+
+  // Credit left after what is open now goes to the coming months in order.
+  const left = new Map<number, number>();
+  for (const m of members) {
+    const open = charges.filter((c) => c.memberId === m.id && c.month <= cur).reduce((n, c) => n + due(c), 0);
+    left.set(m.id!, Math.max(0, round2((m.credit ?? 0) - open)));
+  }
+
+  const sorted = [...new Set(months)].filter((m) => m > cur).sort();
+  const last = sorted[sorted.length - 1];
+  const out = new Map<string, MonthForecast>();
+  for (let month = shiftMonth(cur, 1); last && month <= last; month = shiftMonth(month, 1)) {
+    const sessions = await sessionsOf(month);
+    const byMember = new Map<number, Session[]>();
+    const byGroup = new Map<number, number>();
+    for (const s of sessions) {
+      if (s.kind === 'personal' && s.memberId != null) (byMember.get(s.memberId) ?? byMember.set(s.memberId, []).get(s.memberId)!).push(s);
+      if (s.kind === 'group') byGroup.set(s.groupId!, (byGroup.get(s.groupId!) ?? 0) + 1);
+    }
+    const already = charges.filter((c) => c.month === month);
+    const rows: ForecastRow[] = [];
+    for (const m of members) {
+      if (m.status === 'left') continue;
+      const planned = planCharges(m, month, msBy.get(m.id!) ?? [], groups, settings.nutritionPrice, byMember.get(m.id!) ?? []);
+      const mine = already.filter((c) => c.memberId === m.id);
+      const keys = new Set(mine.map((c) => c.key));
+      const items = [...mine, ...planned.filter((c) => !keys.has(c.key))];
+      const total = round2(items.reduce((n, c) => n + c.amount, 0));
+      if (total <= 0) continue;
+      const credit = left.get(m.id!) ?? 0;
+      const prepaid = Math.min(credit, total);
+      left.set(m.id!, round2(credit - prepaid));
+      rows.push({ member: m, items, total, prepaid });
+    }
+    rows.sort((a, b) => a.member.name.localeCompare(b.member.name, 'he'));
+    const group = sessions.filter((s) => s.kind === 'group').length;
+    out.set(month, {
+      month,
+      sessions: { total: sessions.length, group, personal: sessions.length - group, byGroup },
+      rows,
+      total: round2(rows.reduce((n, r) => n + r.total, 0)),
+      prepaid: round2(rows.reduce((n, r) => n + r.prepaid, 0)),
+    });
+  }
+  return sorted.map((m) => out.get(m)!).filter(Boolean);
+}
+
+/** One member's coming months (for paying in advance). */
+export async function memberForecast(memberId: number, count: number) {
+  const months = Array.from({ length: count }, (_, i) => shiftMonth(currentMonth(), i + 1));
+  const f = await forecast(months);
+  return f.map((x) => ({ month: x.month, row: x.rows.find((r) => r.member.id === memberId) ?? null }));
 }

@@ -109,7 +109,18 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
   }, [closeTop]);
 
   useEffect(() => {
-    if (!locked) bootstrap().catch(() => undefined);
+    if (locked) return;
+    bootstrap().catch(() => undefined);
+    // An app left open in the background: when it comes back on a new day (or a new month),
+    // the new month's charges and sessions are created right away.
+    let day = todayISO();
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || todayISO() === day) return;
+      day = todayISO();
+      bootstrap().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   }, [locked]);
 
   const toastTimer = useRef<number>(undefined);

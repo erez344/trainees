@@ -3,17 +3,60 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CaretLeftIcon, CaretRightIcon, PaperPlaneTiltIcon } from '@phosphor-icons/react';
 import { Avatar, PayChip } from '../components/bits';
 import { db } from '../db';
-import { allLedgers, isOverdue } from '../lib/billing';
+import { allLedgers, due, forecast, isOverdue, type MonthPay } from '../lib/billing';
 import { useSettings } from '../lib/settings';
-import { currentMonth, monthLabel, shiftMonth } from '../lib/dates';
-import { fmtMoney } from '../lib/money';
+import { currentMonth, monthLabel, monthName, shiftMonth } from '../lib/dates';
+import { countText, fmtMoney } from '../lib/money';
 import { useUI } from '../ui';
 
+/** How far ahead the payments screen looks. */
+const AHEAD = 12;
+
 export function Payments() {
-  const ui = useUI();
   const [month, setMonth] = useState(currentMonth());
+  const cur = currentMonth();
+  const isCurrent = month === cur;
+  const future = month > cur;
+  const last = shiftMonth(cur, AHEAD);
+
+  return (
+    <>
+      <div className="month-nav">
+        <button className="icon-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="החודש הקודם">
+          <CaretRightIcon size={22} />
+        </button>
+        <div style={{ flex: 1 }}>
+          <h1 className="title" style={{ textAlign: 'center' }}>{monthLabel(month)}</h1>
+          {!isCurrent && (
+            <button className="chip accent" style={{ display: 'block', margin: '4px auto 0' }} onClick={() => setMonth(cur)}>
+              לחודש הנוכחי
+            </button>
+          )}
+        </div>
+        <button
+          className="icon-btn"
+          onClick={() => setMonth(shiftMonth(month, 1))}
+          aria-label="החודש הבא"
+          disabled={month >= last}
+          style={month >= last ? { opacity: 0.3 } : undefined}
+        >
+          <CaretLeftIcon size={22} />
+        </button>
+      </div>
+      {future ? <Forecast month={month} /> : <Actual month={month} />}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// This month and past months: what was charged and what was paid
+// ---------------------------------------------------------------------------
+
+function Actual({ month }: { month: string }) {
+  const ui = useUI();
   const [onlyOpen, setOnlyOpen] = useState(false);
   const settings = useSettings();
+  const isCurrent = month === currentMonth();
 
   const data = useLiveQuery(async () => {
     const [members, ledgers, reminders] = await Promise.all([
@@ -26,47 +69,33 @@ export function Payments() {
     let expected = 0;
     let covered = 0;
     for (const [id, l] of ledgers) {
-      const line = l.months.find((x) => x.month === month);
       const m = byId.get(id);
-      if (!line || !m || line.total <= 0) continue;
-      expected += line.total;
-      covered += line.covered;
-      rows.push({ m, line, reminded: reminders.some((r) => r.memberId === id) });
+      if (!m) continue;
+      const line = l.months.find((x) => x.month === month);
+      if (line && line.total > 0) {
+        expected += line.total;
+        covered += line.covered;
+      }
+      // This month also shows what's left from earlier months — it's asked for together.
+      const older = isCurrent ? l.open.filter((x) => x.month < month) : [];
+      if ((!line || line.total <= 0) && !older.length) continue;
+      const lineDue = line ? line.unpaid.reduce((n, c) => n + due(c), 0) : 0;
+      const olderDue = older.reduce((n, x) => n + x.unpaid.reduce((k, c) => k + due(c), 0), 0);
+      const status: MonthPay =
+        lineDue + olderDue <= 0 ? 'paid' : (line?.covered ?? 0) > 0 || older.some((x) => x.covered > 0) ? 'partial' : 'unpaid';
+      rows.push({ m, line, older, lineDue, olderDue, status, reminded: reminders.some((r) => r.memberId === id) });
     }
     const order = { unpaid: 0, partial: 1, paid: 2 };
-    rows.sort((a, b) => order[a.line.status] - order[b.line.status] || a.m.name.localeCompare(b.m.name, 'he'));
+    rows.sort((a, b) => order[a.status] - order[b.status] || a.m.name.localeCompare(b.m.name, 'he'));
     const debt = [...ledgers.values()].reduce((n, l) => n + Math.max(0, l.balance), 0);
-    return {
-      rows,
-      expected,
-      covered,
-      debt,
-    };
+    return { rows, expected, covered, debt };
   }, [month]);
 
-  const rows = (data?.rows ?? []).filter((r) => !onlyOpen || r.line.status !== 'paid');
-  const openCount = (data?.rows ?? []).filter((r) => r.line.status !== 'paid').length;
-  const isCurrent = month === currentMonth();
+  const rows = (data?.rows ?? []).filter((r) => !onlyOpen || r.status !== 'paid');
+  const openCount = (data?.rows ?? []).filter((r) => r.status !== 'paid').length;
 
   return (
     <>
-      <div className="month-nav">
-        <button className="icon-btn" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="החודש הקודם">
-          <CaretRightIcon size={22} />
-        </button>
-        <div style={{ flex: 1 }}>
-          <h1 className="title" style={{ textAlign: 'center' }}>{monthLabel(month)}</h1>
-          {!isCurrent && (
-            <button className="chip accent" style={{ display: 'block', margin: '4px auto 0' }} onClick={() => setMonth(currentMonth())}>
-              לחודש הנוכחי
-            </button>
-          )}
-        </div>
-        <button className="icon-btn" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="החודש הבא" disabled={isCurrent} style={isCurrent ? { opacity: 0.3 } : undefined}>
-          <CaretLeftIcon size={22} />
-        </button>
-      </div>
-
       {data && (
         <div className="tiles">
           <div className="tile"><b className="num">{fmtMoney(data.expected)}</b><span>לחיוב בחודש</span></div>
@@ -96,29 +125,112 @@ export function Payments() {
         </div>
         <div className="list">
           {rows.length === 0 && <div className="list-empty">{onlyOpen ? 'כולם שילמו 🎉' : 'אין חיובים בחודש הזה.'}</div>}
-          {rows.map(({ m, line, reminded }) => (
+          {rows.map(({ m, line, older, lineDue, olderDue, status, reminded }) => {
+            const open = [...older.flatMap((x) => x.unpaid), ...(line?.unpaid ?? [])];
+            const kinds = [...new Set((status === 'paid' ? (line?.charges ?? []).filter((c) => c.amount > 0) : open).map((c) => c.label.split(' · ')[0]))];
+            return (
+              <button key={m.id} className="row" onClick={() => ui.open({ type: 'payment', memberId: m.id! })}>
+                <Avatar name={m.name} size="sm" />
+                <div className="row-main">
+                  <div className="row-title">{m.name}</div>
+                  <div className="row-sub">{status === 'paid' ? kinds.join(' · ') : `פתוח: ${kinds.join(' · ')}`}</div>
+                  {olderDue > 0 && (
+                    <div className="row-sub" style={{ color: 'var(--bad)' }}>
+                      כולל חוב מ{older.map((x) => monthName(x.month)).join(', ')}: {fmtMoney(olderDue)}
+                    </div>
+                  )}
+                </div>
+                <div className="row-end">
+                  <span className="amount num">{fmtMoney(status === 'paid' ? line?.total ?? 0 : lineDue + olderDue)}</span>
+                  <span className="flex" style={{ gap: 4 }}>
+                    {reminded && status !== 'paid' && <span className="chip outline">נשלחה תזכורת</span>}
+                    <PayChip status={status} />
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Months ahead: sessions to come and what everyone will be charged
+// ---------------------------------------------------------------------------
+
+function Forecast({ month }: { month: string }) {
+  const ui = useUI();
+  const data = useLiveQuery(async () => {
+    const [f] = await forecast([month]);
+    const groups = new Map((await db.groups.toArray()).map((g) => [g.id!, g.name]));
+    return { f, groups };
+  }, [month]);
+  const f = data?.f;
+  if (!f) return null;
+
+  return (
+    <>
+      <div className="tiles">
+        <div className="tile"><b className="num">{fmtMoney(f.total)}</b><span>צפוי לחיוב</span></div>
+        <div className="tile ok"><b className="num">{fmtMoney(f.prepaid)}</b><span>שולם מראש</span></div>
+        <div className="tile"><b className="num">{f.sessions.total}</b><span>אימונים</span></div>
+      </div>
+      <p className="hint" style={{ marginTop: 10 }}>
+        תחזית לפי המצב היום. ב־1 ב{monthName(month)} החיובים נוצרים לבד, ומה ששולם מראש מתקזז מהם אוטומטית.
+      </p>
+
+      <section className="section">
+        <div className="section-head">
+          <h2 className="section-title">אימונים בחודש <span className="count num">{f.sessions.total}</span></h2>
+        </div>
+        <div className="list">
+          {f.sessions.total === 0 && <div className="list-empty">אין אימונים קבועים בחודש הזה.</div>}
+          {[...f.sessions.byGroup.entries()]
+            .sort((a, b) => (data.groups.get(a[0]) ?? '').localeCompare(data.groups.get(b[0]) ?? '', 'he'))
+            .map(([gid, n]) => (
+              <div key={gid} className="row" style={{ minHeight: 48 }}>
+                <div className="row-main"><div className="row-title" style={{ fontSize: 15 }}>{data.groups.get(gid) ?? 'קבוצה'}</div></div>
+                <span className="num">{countText(n)}</span>
+              </div>
+            ))}
+          {f.sessions.personal > 0 && (
+            <div className="row" style={{ minHeight: 48 }}>
+              <div className="row-main"><div className="row-title" style={{ fontSize: 15 }}>אימונים אישיים</div></div>
+              <span className="num">{countText(f.sessions.personal)}</span>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <h2 className="section-title">צפי תשלומים <span className="count num">{f.rows.length}</span></h2>
+        </div>
+        <div className="list">
+          {f.rows.length === 0 && <div className="list-empty">אין חיובים צפויים בחודש הזה.</div>}
+          {f.rows.map(({ member: m, items, total, prepaid }) => (
             <button key={m.id} className="row" onClick={() => ui.open({ type: 'payment', memberId: m.id! })}>
               <Avatar name={m.name} size="sm" />
               <div className="row-main">
                 <div className="row-title">{m.name}</div>
-                <div className="row-sub">
-                  {line.status === 'paid'
-                    ? line.charges.filter((c) => c.amount > 0).map((c) => c.label.split(' · ')[0]).join(' · ')
-                    : `פתוח: ${line.unpaid.map((c) => c.label.split(' · ')[0]).join(' · ')}`}
-                </div>
+                <div className="row-sub">{items.filter((c) => c.amount > 0).map((c) => c.label.replace('קבוצה · ', '')).join(' · ')}</div>
               </div>
               <div className="row-end">
-                <span className="amount num">{fmtMoney(line.status === 'partial' ? line.total - line.covered : line.total)}</span>
-                <span className="flex" style={{ gap: 4 }}>
-                  {reminded && line.status !== 'paid' && <span className="chip outline">נשלחה תזכורת</span>}
-                  <PayChip status={line.status} />
-                </span>
+                <span className="amount num">{fmtMoney(total)}</span>
+                {prepaid >= total ? (
+                  <span className="chip ok">שולם מראש</span>
+                ) : prepaid > 0 ? (
+                  <span className="chip warn">{fmtMoney(prepaid)} מראש</span>
+                ) : (
+                  <span className="chip outline">צפוי</span>
+                )}
               </div>
             </button>
           ))}
         </div>
       </section>
-
     </>
   );
 }

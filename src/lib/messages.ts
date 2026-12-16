@@ -32,9 +32,13 @@ export function payMessage(m: Member, lines: MonthLine[], s: AppSettings): strin
     l.unpaid.map((c) => `• ${c.label}${several ? ` (${monthName(l.month)})` : ''}: ${fmtMoney(due(c))}${c.part ? ` (נשאר מתוך ${fmtMoney(c.amount)})` : ''}`),
   );
   const owed = open.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
-  return fill(s.templates.pay, {
+  const names = open.map((l) => monthName(l.month));
+  const monthsText = names.length > 1 ? `${names.slice(0, -1).join(', ')} ו${names[names.length - 1]}` : names.join('');
+  // An old debt joined with this month: "עבור חודש נובמבר, דצמבר" → "עבור החודשים נובמבר ודצמבר".
+  const template = several ? s.templates.pay.replace('חודש {חודש}', 'החודשים {חודש}') : s.templates.pay;
+  return fill(template, {
     שם: firstName(m.name),
-    חודש: open.map((l) => monthName(l.month)).join(', '),
+    חודש: monthsText,
     פירוט: details.join('\n'),
     סכום: fmtMoney(owed),
     חתימה: sign(s),

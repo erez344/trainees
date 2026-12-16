@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CaretLeftIcon, CheckIcon, CoinsIcon, ListChecksIcon, PencilSimpleIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
+import { CalendarPlusIcon, CaretLeftIcon, CheckIcon, CoinsIcon, ListChecksIcon, PencilSimpleIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
 import { Sheet } from '../components/Sheet';
 import { PayChip } from '../components/bits';
 import { db, type Charge, type PayMethod } from '../db';
 import { markReminded, receivePayment, setPaid, spendCredit } from '../lib/actions';
-import { due, isOverdue, isPaid, memberLedger } from '../lib/billing';
-import { currentMonth, fullDate, monthLabel, todayISO } from '../lib/dates';
+import { due, isOverdue, isPaid, memberForecast, memberLedger } from '../lib/billing';
+import { currentMonth, fullDate, monthLabel, monthName, todayISO } from '../lib/dates';
 import { fmtMoney, parseAmount } from '../lib/money';
 import { hasPhone, openWhatsApp, payMessage } from '../lib/messages';
 import { loadSettings } from '../lib/settings';
@@ -32,7 +32,8 @@ export function itemStatus(c: Charge): string {
 export function PaymentSheet({ closing, onClose, memberId }: Props) {
   const ui = useUI();
   const [mid, setMid] = useState<number | ''>(memberId ?? '');
-  const [receiving, setReceiving] = useState(false);
+  const [receiving, setReceiving] = useState<false | 'amount' | 'ahead'>(false);
+  const [ahead, setAhead] = useState(1);
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(todayISO());
   const [method, setMethod] = useState<PayMethod>('cash');
@@ -44,8 +45,8 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   );
   const data = useLiveQuery(async () => {
     if (mid === '') return null;
-    const [member, ledger] = await Promise.all([db.members.get(mid), memberLedger(mid)]);
-    return { member, ledger };
+    const [member, ledger, coming] = await Promise.all([db.members.get(mid), memberLedger(mid), memberForecast(mid, 12)]);
+    return { member, ledger, coming };
   }, [mid]);
 
   const ledger = data?.ledger;
@@ -54,6 +55,16 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   const lines = (ledger?.months ?? []).filter((l) => l.month === month || l.status !== 'paid');
   const open = lines.flatMap((l) => l.unpaid);
   const owed = open.reduce((n, c) => n + due(c), 0);
+  const coming = data?.coming ?? [];
+  // Months already fully covered by money paid in advance, in a row from next month.
+  let prepaidUntil: string | null = null;
+  for (const c of coming) {
+    if (!c.row || c.row.prepaid < c.row.total) break;
+    prepaidUntil = c.month;
+  }
+  /** What paying `n` months ahead costs now: what's open + the coming months − credit already there. */
+  const aheadCost = (n: number) =>
+    Math.max(0, owed + coming.slice(0, n).reduce((k, c) => k + (c.row?.total ?? 0), 0) - credit);
 
   async function toggle(c: Charge) {
     await setPaid([c], !isPaid(c));
@@ -67,7 +78,14 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   function startReceiving() {
     setAmount(owed > 0 ? String(owed) : '');
     setDate(todayISO());
-    setReceiving(true);
+    setReceiving('amount');
+  }
+
+  function startAhead(n = 1) {
+    setAhead(n);
+    setAmount(String(aheadCost(n)));
+    setDate(todayISO());
+    setReceiving('ahead');
   }
 
   async function receive() {
@@ -75,7 +93,7 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
     if (!member || n <= 0) return;
     const r = await receivePayment(member.id!, n, date, method);
     setReceiving(false);
-    const extra = r.credit > 0 ? ` · נשארה זכות של ${fmtMoney(r.credit)} לחודש הבא` : '';
+    const extra = r.credit > 0 ? ` · ${fmtMoney(r.credit)} נשמרו לחודשים הבאים` : '';
     ui.toast(`התקבלו ${fmtMoney(n)}${r.used ? ` · כיסה ${fmtMoney(r.used)}` : ''}${extra}`, { label: 'ביטול', run: r.undo });
   }
 
@@ -129,7 +147,12 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
           </div>
           {credit > 0 && (
             <div className="calc" style={{ background: 'var(--ok-bg)', color: 'var(--ok)' }}>
-              <span>זכות (שולם מראש) · מתקזז לבד בחודש הבא</span>
+              <span>
+                זכות (שולם מראש)
+                <span className="row-sub" style={{ display: 'block', color: 'inherit' }}>
+                  {prepaidUntil ? `מכסה עד ${monthLabel(prepaidUntil)} · מתקזז לבד` : 'מתקזז לבד בחודש הבא'}
+                </span>
+              </span>
               <span className="flex" style={{ gap: 8 }}>
                 <span className="num">{fmtMoney(credit)}</span>
                 {open.length > 0 && <button className="chip ok" style={{ boxShadow: 'inset 0 0 0 1px currentColor' }} onClick={applyCreditNow}>קיזוז עכשיו</button>}
@@ -139,16 +162,50 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
 
           {receiving ? (
             <div className="panel panel-pad" style={{ marginBottom: 14 }}>
+              {receiving === 'ahead' && (
+                <>
+                  <span className="label">לכמה חודשים קדימה</span>
+                  <div className="chips" style={{ marginBottom: 10 }}>
+                    {[1, 2, 3, 6, 12].map((n) => (
+                      <button key={n} className="pick" aria-pressed={ahead === n} onClick={() => startAhead(n)}>
+                        {n === 1 ? 'חודש' : `${n} חודשים`}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="list" style={{ marginBottom: 12 }}>
+                    {owed > 0 && (
+                      <div className="row" style={{ minHeight: 40 }}>
+                        <div className="row-main"><div className="row-sub">מה שפתוח עכשיו</div></div>
+                        <span className="num">{fmtMoney(owed)}</span>
+                      </div>
+                    )}
+                    {coming.slice(0, ahead).map((c) => (
+                      <div key={c.month} className="row" style={{ minHeight: 40 }}>
+                        <div className="row-main"><div className="row-sub">{monthLabel(c.month)}</div></div>
+                        <span className="num">{fmtMoney(c.row?.total ?? 0)}</span>
+                      </div>
+                    ))}
+                    {credit > 0 && (
+                      <div className="row" style={{ minHeight: 40 }}>
+                        <div className="row-main"><div className="row-sub">פחות זכות קיימת</div></div>
+                        <span className="num" style={{ color: 'var(--ok)' }}>−{fmtMoney(credit)}</span>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
               <label className="field">
-                <span className="label">כמה התקבל</span>
+                <span className="label">{receiving === 'ahead' ? 'סכום לתשלום (אפשר לשנות)' : 'כמה התקבל'}</span>
                 <div className="input-wrap">
                   <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
                   <span className="suffix">₪</span>
                 </div>
                 <p className="hint">
-                  {parseAmount(amount) > owed
-                    ? `${fmtMoney(parseAmount(amount) - owed)} מעבר למה שפתוח יישמרו כזכות ויתקזזו בחודש הבא.`
-                    : 'הסכום מכסה קודם את הפריטים הישנים ביותר.'}
+                  {receiving === 'ahead'
+                    ? `קודם נסגר מה שפתוח, והשאר נשמר כזכות שמתקזזת לבד בתחילת כל חודש (${coming.slice(0, ahead).map((c) => monthName(c.month)).join(', ')}).`
+                    : parseAmount(amount) > owed
+                      ? `${fmtMoney(parseAmount(amount) - owed)} מעבר למה שפתוח יישמרו כזכות ויתקזזו בחודש הבא.`
+                      : 'הסכום מכסה קודם את הפריטים הישנים ביותר.'}
                 </p>
               </label>
               <div className="chips" style={{ marginBottom: 12 }}>
@@ -166,9 +223,14 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
               </div>
             </div>
           ) : (
-            <button className="btn btn-soft btn-block" style={{ marginBottom: 14 }} onClick={startReceiving}>
-              <CoinsIcon size={20} />קיבלתי סכום (גם יותר ממה שצריך)
-            </button>
+            <div className="btn-row" style={{ marginTop: 0, marginBottom: 14 }}>
+              <button className="btn btn-soft" onClick={startReceiving}>
+                <CoinsIcon size={20} />קיבלתי סכום
+              </button>
+              <button className="btn btn-soft" onClick={() => startAhead(1)}>
+                <CalendarPlusIcon size={20} />תשלום מראש
+              </button>
+            </div>
           )}
 
           <p className="hint" style={{ marginTop: -4, marginBottom: 12 }}>לוחצים על פריט כדי לסמן שהוא שולם היום (או לבטל את הסימון).</p>
