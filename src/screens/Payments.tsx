@@ -97,22 +97,29 @@ function Actual({ month }: { month: string }) {
   return (
     <>
       {data && (
-        <div className="tiles">
-          <div className="tile"><b className="num">{fmtMoney(data.expected)}</b><span>לחיוב בחודש</span></div>
-          <div className="tile ok"><b className="num">{fmtMoney(data.covered)}</b><span>שולם</span></div>
-          <div className="tile bad"><b className="num">{fmtMoney(data.debt)}</b><span>כל החובות</span></div>
+        <div className="summary">
+          <div className="summary-label">{isCurrent ? 'נגבה החודש' : 'נגבה'}</div>
+          <div className="summary-amount num">
+            {fmtMoney(data.covered)}
+            <small>מתוך {fmtMoney(data.expected)}</small>
+          </div>
+          <div className="bar" aria-hidden="true">
+            <i style={{ width: `${data.expected > 0 ? Math.min(100, Math.round((data.covered / data.expected) * 100)) : 0}%` }} />
+          </div>
+          <div className="summary-foot" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>{data.debt > 0 ? <>חובות פתוחים <b className="bad num">{fmtMoney(data.debt)}</b></> : 'אין חובות פתוחים'}</span>
+            {isCurrent && openCount > 0 && (
+              <button
+                className="link flex"
+                style={{ minHeight: 32, gap: 6 }}
+                onClick={() => ui.open({ type: 'queue', kind: settings && isOverdue(month, settings.payDay, settings.graceDays) ? 'debt' : 'pay' })}
+              >
+                <PaperPlaneTiltIcon size={17} />
+                שליחת תזכורות
+              </button>
+            )}
+          </div>
         </div>
-      )}
-
-      {isCurrent && openCount > 0 && (
-        <button
-          className="btn btn-dark btn-block"
-          style={{ marginTop: 14 }}
-          onClick={() => ui.open({ type: 'queue', kind: settings && isOverdue(month, settings.payDay, settings.graceDays) ? 'debt' : 'pay' })}
-        >
-          <PaperPlaneTiltIcon size={20} />
-          {settings && isOverdue(month, settings.payDay, settings.graceDays) ? 'תזכורות למי שעוד לא שילם' : 'שליחת תזכורות תשלום'}
-        </button>
       )}
 
       <section className="section">
@@ -124,7 +131,7 @@ function Actual({ month }: { month: string }) {
           </div>
         </div>
         <div className="list">
-          {rows.length === 0 && <div className="list-empty">{onlyOpen ? 'כולם שילמו 🎉' : 'אין חיובים בחודש הזה.'}</div>}
+          {rows.length === 0 && <div className="list-empty">{onlyOpen ? 'כולם שילמו.' : 'אין חיובים בחודש הזה.'}</div>}
           {rows.map(({ m, line, older, lineDue, olderDue, status, reminded }) => {
             const open = [...older.flatMap((x) => x.unpaid), ...(line?.unpaid ?? [])];
             const kinds = [...new Set((status === 'paid' ? (line?.charges ?? []).filter((c) => c.amount > 0) : open).map((c) => c.label.split(' · ')[0]))];
@@ -133,7 +140,7 @@ function Actual({ month }: { month: string }) {
                 <Avatar name={m.name} size="sm" />
                 <div className="row-main">
                   <div className="row-title">{m.name}</div>
-                  <div className="row-sub">{status === 'paid' ? kinds.join(' · ') : `פתוח: ${kinds.join(' · ')}`}</div>
+                  <div className="row-sub">{kinds.join(' · ')}{reminded && status !== 'paid' ? ' · נשלחה תזכורת' : ''}</div>
                   {olderDue > 0 && (
                     <div className="row-sub" style={{ color: 'var(--bad)' }}>
                       כולל חוב מ{older.map((x) => monthName(x.month)).join(', ')}: {fmtMoney(olderDue)}
@@ -142,10 +149,7 @@ function Actual({ month }: { month: string }) {
                 </div>
                 <div className="row-end">
                   <span className="amount num">{fmtMoney(status === 'paid' ? line?.total ?? 0 : lineDue + olderDue)}</span>
-                  <span className="flex" style={{ gap: 4 }}>
-                    {reminded && status !== 'paid' && <span className="chip outline">נשלחה תזכורת</span>}
-                    <PayChip status={status} />
-                  </span>
+                  <PayChip status={status} />
                 </div>
               </button>
             );
@@ -172,14 +176,15 @@ function Forecast({ month }: { month: string }) {
 
   return (
     <>
-      <div className="tiles">
-        <div className="tile"><b className="num">{fmtMoney(f.total)}</b><span>צפוי לחיוב</span></div>
-        <div className="tile ok"><b className="num">{fmtMoney(f.prepaid)}</b><span>שולם מראש</span></div>
-        <div className="tile"><b className="num">{f.sessions.total}</b><span>אימונים</span></div>
+      <div className="summary">
+        <div className="summary-label">צפוי לחיוב</div>
+        <div className="summary-amount num">{fmtMoney(f.total)}</div>
+        <div className="summary-foot">
+          {f.prepaid > 0 && <span>שולם מראש <b className="num" style={{ color: 'var(--ok)' }}>{fmtMoney(f.prepaid)}</b></span>}
+          <span><b className="num">{f.sessions.total}</b> אימונים</span>
+        </div>
       </div>
-      <p className="hint" style={{ marginTop: 10 }}>
-        תחזית לפי המצב היום. ב־1 ב{monthName(month)} החיובים נוצרים לבד, ומה ששולם מראש כבר רשום עליהם.
-      </p>
+      <p className="hint" style={{ marginTop: 10 }}>החיובים נוצרים לבד ב־1 ב{monthName(month)}.</p>
 
       <section className="section">
         <div className="section-head">
@@ -224,7 +229,7 @@ function Forecast({ month }: { month: string }) {
                 ) : prepaid > 0 ? (
                   <span className="chip warn">{fmtMoney(prepaid)} מראש</span>
                 ) : (
-                  <span className="chip outline">צפוי</span>
+                  <span className="chip">צפוי</span>
                 )}
               </div>
             </button>

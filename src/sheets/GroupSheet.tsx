@@ -87,7 +87,7 @@ export function GroupSheet({ closing, onClose, groupId }: Props) {
               <button key={s.id} className={`row${s.status === 'canceled' ? ' canceled' : ''}`} style={{ minHeight: 52 }} onClick={() => ui.open({ type: 'session', sessionId: s.id! })}>
                 <div className="row-main"><div className="row-title">{relativeDayLabel(s.date)}</div></div>
                 <TimeRange start={s.start} end={s.end} />
-                {s.status === 'canceled' ? <span className="chip">בוטל</span> : s.edited ? <span className="chip outline">שונה</span> : null}
+                {s.status === 'canceled' ? <span className="chip">בוטל</span> : s.edited ? <span className="chip">שונה</span> : null}
               </button>
             ))}
           </div>

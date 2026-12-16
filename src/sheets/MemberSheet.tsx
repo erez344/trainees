@@ -2,17 +2,11 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   CaretLeftIcon,
-  ListChecksIcon,
-  ArrowCounterClockwiseIcon,
   CoinsIcon,
   ForkKnifeIcon,
-  PencilSimpleIcon,
   PhoneIcon,
   PlusIcon,
-  SignOutIcon,
-  SnowflakeIcon,
   TicketIcon,
-  TrashIcon,
   WhatsappLogoIcon,
 } from '@phosphor-icons/react';
 import { Avatar, Dot, PayChip, StatusChips } from '../components/bits';
@@ -20,8 +14,8 @@ import { Sheet } from '../components/Sheet';
 import { db } from '../db';
 import { deleteMember, freezeMember, memberBack, memberLeft, unfreezeMember } from '../lib/actions';
 import { punchLeft } from '../lib/alerts';
-import { coverage, isPaid, memberLedger } from '../lib/billing';
-import { shortDate, currentMonth, daysBetween, durationSince, fullDate, monthLabel, monthName, relativeDayLabel, todayISO } from '../lib/dates';
+import { coverage, memberLedger } from '../lib/billing';
+import { currentMonth, daysBetween, durationSince, fullDate, monthLabel, monthName, relativeDayLabel, todayISO } from '../lib/dates';
 import { hasPhone, openWhatsApp } from '../lib/messages';
 import { countText, fmtMoney } from '../lib/money';
 import { activeSlots, membershipOn } from '../lib/schedule';
@@ -112,8 +106,8 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
           </div>
           <div className="flex" style={{ flexWrap: 'wrap', marginTop: 4, gap: 6 }}>
             <StatusChips m={m} />
-            {m.status === 'frozen' && m.frozenUntil && <span className="chip outline">עד {fullDate(m.frozenUntil)}</span>}
-            {!!m.nutrition && <span className="chip accent"><ForkKnifeIcon size={13} weight="fill" />תזונה</span>}
+            {m.status === 'frozen' && m.frozenUntil && <span className="chip">עד {fullDate(m.frozenUntil)}</span>}
+            {!!m.nutrition && <span className="chip"><ForkKnifeIcon size={13} weight="fill" />תזונה</span>}
             {m.phone && <span className="row-sub ltr num">{m.phone}</span>}
           </div>
         </div>
@@ -121,13 +115,13 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
 
       <div className="quick">
         <button className="btn btn-wa" disabled={!hasPhone(m.phone)} onClick={() => openWhatsApp(m.phone)}>
-          <WhatsappLogoIcon size={22} />וואטסאפ
+          <WhatsappLogoIcon size={24} />וואטסאפ
         </button>
         <a className="btn btn-quiet" href={hasPhone(m.phone) ? `tel:${m.phone.replace(/[^\d+]/g, '')}` : undefined} aria-disabled={!hasPhone(m.phone)}>
-          <PhoneIcon size={22} />שיחה
+          <PhoneIcon size={24} />שיחה
         </a>
         <button className="btn btn-soft" onClick={() => ui.open({ type: 'payment', memberId })}>
-          <CoinsIcon size={22} />תשלום
+          <CoinsIcon size={24} />תשלום
         </button>
       </div>
 
@@ -155,9 +149,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
       </div>
 
       {/* ------------------------------------------------ plan */}
-      <div className="section-head"><h3 className="section-title">מה כלול</h3>
-        <button className="link" onClick={() => ui.open({ type: 'memberEdit', member: m })}>עריכה</button>
-      </div>
+      <div className="section-head"><h3 className="section-title">מה כלול</h3></div>
       <div className="list" style={{ marginBottom: 16 }}>
         {data.groups.map(({ x, g }) => (
           <button key={x.id} className="row" onClick={() => ui.open({ type: 'group', groupId: g.id! })}>
@@ -166,7 +158,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
               <div className="row-title">{g.name}</div>
               <div className="row-sub">{x.from > today ? `מצטרף/ת ב־${fullDate(x.from)}` : `בקבוצה מאז ${fullDate(x.from)}`}</div>
             </div>
-            <span className="amount num">{fmtMoney(x.price ?? g.price)}{x.price != null && <span className="chip outline" style={{ marginInlineStart: 6 }}>מחיר מיוחד</span>}</span>
+            <span className="amount num">{fmtMoney(x.price ?? g.price)}{x.price != null && <span className="chip" style={{ marginInlineStart: 6 }}>מחיר מיוחד</span>}</span>
           </button>
         ))}
         {m.personal && (
@@ -236,35 +228,25 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
             </p>
           </div>
         )}
-        <button className="row" style={{ minHeight: 48 }} onClick={() => ui.open({ type: 'attendance', memberId })}>
-          <ListChecksIcon size={20} className="muted" />
-          <div className="row-main"><div className="row-title">פירוט נוכחות מלא</div></div>
-          <CaretLeftIcon size={18} className="muted" />
+        <button className="row" style={{ minHeight: 48, color: 'var(--accent)', fontWeight: 500 }} onClick={() => ui.open({ type: 'attendance', memberId })}>
+          <div className="row-main">פירוט נוכחות מלא</div>
+          <CaretLeftIcon size={16} className="muted" />
         </button>
       </div>
 
       {/* ------------------------------------------------ money history */}
       <div className="section-head">
-        <h3 className="section-title">תשלומים לפי חודש</h3>
-        <button className="link" onClick={() => ui.open({ type: 'payHistory', memberId })}>פירוט מלא ושליחה</button>
+        <h3 className="section-title">תשלומים</h3>
+        <button className="link" onClick={() => ui.open({ type: 'payHistory', memberId })}>פירוט מלא</button>
       </div>
       <div className="list" style={{ marginBottom: 8 }}>
         {months.length === 0 && <div className="list-empty">עדיין אין חיובים.</div>}
         {months.map((l) => (
-          <div key={l.month}>
-            <button className="row" style={{ minHeight: 48, background: 'var(--bg)' }} onClick={() => ui.open({ type: 'payment', memberId })}>
-              <div className="row-main"><div className="row-title">{monthLabel(l.month)}</div></div>
-              <span className="amount num">{fmtMoney(l.total)}</span>
-              <PayChip status={l.status} />
-            </button>
-            {l.charges.map((c) => (
-              <button key={c.key} className="row" style={{ minHeight: 48 }} onClick={() => ui.open({ type: 'charge', memberId, charge: c })}>
-                <div className="row-main"><div className="row-sub" style={{ color: 'var(--ink)' }}>{c.label}{c.locked && c.kind !== 'manual' && c.kind !== 'punch' ? ' · נערך' : ''}</div></div>
-                <span className="num row-sub" style={{ color: 'var(--ink)', textDecoration: c.amount === 0 ? 'line-through' : undefined }}>{fmtMoney(c.amount)}</span>
-                {c.amount > 0 && <span className={`chip ${isPaid(c) ? 'ok' : c.part ? 'warn' : 'bad'}`}>{isPaid(c) ? (c.paidAt ? `שולם ${shortDate(c.paidAt)}` : 'שולם') : c.part ? 'חלקי' : 'לא שולם'}</span>}
-              </button>
-            ))}
-          </div>
+          <button key={l.month} className="row" style={{ minHeight: 50 }} onClick={() => ui.open({ type: 'payment', memberId })}>
+            <div className="row-main"><div className="row-title">{monthLabel(l.month)}</div></div>
+            <span className="num">{fmtMoney(l.total)}</span>
+            <span style={{ minWidth: 64, textAlign: 'end' }}><PayChip status={l.status} /></span>
+          </button>
         ))}
       </div>
       {ledger.months.length > 4 && (
@@ -282,18 +264,16 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
       )}
       {m.note && <div className="note-box" style={{ display: 'block', whiteSpace: 'pre-wrap' }}>{m.note}</div>}
 
-      <div className="btn-row">
-        <button className="btn btn-quiet" onClick={() => ui.open({ type: 'memberEdit', member: m })}><PencilSimpleIcon size={20} />עריכה</button>
-        {m.status === 'active' && <button className="btn btn-quiet" onClick={freeze}><SnowflakeIcon size={20} />הקפאה</button>}
-        {m.status === 'frozen' && <button className="btn btn-quiet" onClick={() => unfreezeMember(memberId)}><ArrowCounterClockwiseIcon size={20} />ביטול הקפאה</button>}
-      </div>
-      <div className="btn-row">
+      <div className="list actions" style={{ marginBottom: 8 }}>
+        <button className="row" onClick={() => ui.open({ type: 'memberEdit', member: m })}>עריכת פרטים</button>
+        {m.status === 'active' && <button className="row" onClick={freeze}>הקפאת מנוי</button>}
+        {m.status === 'frozen' && <button className="row" onClick={() => unfreezeMember(memberId)}>ביטול הקפאה</button>}
         {m.status !== 'left' ? (
-          <button className="btn btn-quiet" onClick={leave}><SignOutIcon size={20} />הפסיק/ה להתאמן</button>
+          <button className="row" onClick={leave}>הפסיק/ה להתאמן</button>
         ) : (
-          <button className="btn btn-quiet" onClick={() => memberBack(memberId)}><ArrowCounterClockwiseIcon size={20} />חזר/ה להתאמן</button>
+          <button className="row" onClick={() => memberBack(memberId)}>חזר/ה להתאמן</button>
         )}
-        <button className="btn btn-danger" onClick={remove}><TrashIcon size={20} />מחיקה</button>
+        <button className="row danger" onClick={remove}>מחיקה</button>
       </div>
     </Sheet>
   );

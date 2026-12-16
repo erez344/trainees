@@ -182,8 +182,8 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
         ? { label: 'קבוצה חדשה', run: () => ui.open({ type: 'groupEdit' }) }
         : { label: 'מתאמן חדש', run: () => ui.open({ type: 'memberEdit', personal: pane === 'personal' }) }
       : tab === 'payments'
-        ? { label: 'תשלום', run: () => ui.open({ type: 'payment' }) }
-        : { label: 'אימון', run: () => ui.open({ type: 'sessionEdit', date: tab === 'schedule' ? day : undefined }) };
+        ? { label: 'רישום תשלום', run: () => ui.open({ type: 'payment' }) }
+        : { label: 'אימון חדש', run: () => ui.open({ type: 'sessionEdit', date: tab === 'schedule' ? day : undefined }) };
 
   function renderSheet(e: Entry) {
     return <Fragment key={e.id}>{sheetFor(e)}</Fragment>;
@@ -230,7 +230,7 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
       <main className="app">
         {licBanner && (
           <button className={`banner ${licBanner.cls}`} style={{ marginTop: 0, marginBottom: 8 }} onClick={() => ui.open({ type: 'settings' })}>
-            <span className="banner-icon"><WarningIcon size={20} /></span>
+            <span className="banner-icon"><WarningIcon size={18} /></span>
             <span className="row-sub" style={{ color: 'var(--ink)' }}>{licBanner.text}</span>
           </button>
         )}
@@ -241,9 +241,8 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
       </main>
 
       {fab && (
-        <button className="fab" onClick={fab.run}>
-          <PlusIcon size={20} weight="bold" />
-          {fab.label}
+        <button className="fab" onClick={fab.run} aria-label={fab.label} title={fab.label}>
+          <PlusIcon size={26} weight="bold" />
         </button>
       )}
 

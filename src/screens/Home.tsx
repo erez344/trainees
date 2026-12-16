@@ -12,7 +12,7 @@ import { SessionRow } from '../components/bits';
 import { db, getSetting } from '../db';
 import { computeAlerts } from '../lib/alerts';
 import { currentMonth, monthName, monthRange, nowTime, relativeDayLabel, todayISO } from '../lib/dates';
-import { fmtMoney, membersText } from '../lib/money';
+import { fmtMoney } from '../lib/money';
 import { bySchedule } from '../lib/schedule';
 import { useSettings } from '../lib/settings';
 import { useUI, type QueueKind } from '../ui';
@@ -58,7 +58,6 @@ export function Home() {
       collected: charges.reduce((n, c) => n + (c.paid ? c.amount : 0), 0),
       alerts,
       needsBackup: members.length >= 3 && Date.now() - lastBackup > 30 * DAY,
-      active: members.filter((m) => m.status === 'active').length,
       total: members.filter((m) => m.status !== 'left').length,
       monthSessions,
     };
@@ -75,19 +74,19 @@ export function Home() {
     todos.push({
       kind: 'pay', n: alerts.payDue.length, tone: 'accent', icon: <ReceiptIcon size={22} />,
       title: `תזכורות תשלום ל${monthName(month)}`,
-      sub: `${fmtMoney(alerts.payDue.reduce((n, x) => n + x.owed, 0))} · לשליחה בוואטסאפ`,
+      sub: fmtMoney(alerts.payDue.reduce((n, x) => n + x.owed, 0)),
     });
   if (alerts.debts.length)
     todos.push({
       kind: 'debt', n: alerts.debts.length, tone: 'bad', icon: <CoinsIcon size={22} />,
       title: 'חובות פתוחים',
-      sub: `סה״כ ${fmtMoney(alerts.debts.reduce((n, d) => n + d.ledger.balance, 0))}`,
+      sub: fmtMoney(alerts.debts.reduce((n, d) => n + d.ledger.balance, 0)),
     });
   if (alerts.absent.length)
     todos.push({
       kind: 'absent', n: alerts.absent.length, tone: 'warn', icon: <HandWavingIcon size={22} />,
       title: 'הרבה זמן לא הגיעו',
-      sub: `${settings.absenceDays}+ ימים בלי אימון · לשלוח "מה נשמע?"`,
+      sub: `${settings.absenceDays} ימים ויותר בלי אימון`,
     });
   if (alerts.punch.length)
     todos.push({
@@ -129,74 +128,76 @@ export function Home() {
         </div>
       ) : (
         <>
-          <button className="hero" onClick={() => ui.goTo('payments')}>
-            <div className="hero-label">נגבה ב{monthName(month)}</div>
-            <div className="hero-amount num">{fmtMoney(data.collected)}</div>
-            <div className="hero-sub">
-              {data.expected > 0 ? `מתוך ${fmtMoney(data.expected)} לחודש הזה` : 'עדיין אין חיובים החודש'}
+          <button className="summary" onClick={() => ui.goTo('payments')}>
+            <div className="summary-label">נגבה ב{monthName(month)}</div>
+            <div className="summary-amount num">
+              {fmtMoney(data.collected)}
+              {data.expected > 0 && <small>מתוך {fmtMoney(data.expected)}</small>}
             </div>
             <div className="bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>
-            <div className="stats">
-              <div className="stat"><b className="num">{data.total}</b><span>סה״כ מתאמנים</span></div>
-              <div className="stat"><b className="num">{data.groupById.size}</b><span>קבוצות</span></div>
-              <div className="stat"><b className="num">{data.monthSessions}</b><span>אימונים החודש</span></div>
+            <div className="summary-foot">
+              <span><b className="num">{data.total}</b> מתאמנים</span>
+              <span><b className="num">{data.groupById.size}</b> קבוצות</span>
+              <span><b className="num">{data.monthSessions}</b> אימונים החודש</span>
             </div>
           </button>
 
-          {data.needsBackup && (
-            <button className="banner" onClick={() => ui.open({ type: 'settings' })}>
-              <span className="banner-icon"><CloudArrowUpIcon size={20} /></span>
-              <span className="row-main">
-                <span className="row-title" style={{ display: 'block' }}>הגיע הזמן לגיבוי</span>
-                <span className="row-sub">המידע שמור רק בטלפון — כדאי לשמור עותק.</span>
-              </span>
-              <CaretLeftIcon size={18} className="muted" aria-hidden="true" />
-            </button>
-          )}
-
-          {(todos.length > 0 || untakenEarlier.length > 0) && (
+          {(todos.length > 0 || data.needsBackup) && (
             <section className="section">
               <div className="section-head">
                 <h2 className="section-title">לטיפול</h2>
               </div>
-              <div className="todo">
+              <div className="list">
                 {todos.map((t) => (
-                  <button key={t.kind} className="todo-item" onClick={() => ui.open({ type: 'queue', kind: t.kind })}>
+                  <button key={t.kind} className="row" onClick={() => ui.open({ type: 'queue', kind: t.kind })}>
                     <span className={`todo-icon ${t.tone}`}>{t.icon}</span>
                     <span className="row-main">
                       <span className="row-title">{t.title}</span>
                       <span className="row-sub">{t.sub}</span>
                     </span>
                     <span className="todo-n num">{t.n}</span>
-                    <CaretLeftIcon size={18} className="muted" aria-hidden="true" />
+                    <CaretLeftIcon size={16} className="muted" aria-hidden="true" />
                   </button>
                 ))}
+                {data.needsBackup && (
+                  <button className="row" onClick={() => ui.open({ type: 'settings' })}>
+                    <span className="todo-icon"><CloudArrowUpIcon size={22} /></span>
+                    <span className="row-main">
+                      <span className="row-title">כדאי לגבות</span>
+                      <span className="row-sub">המידע שמור רק בטלפון הזה</span>
+                    </span>
+                    <CaretLeftIcon size={16} className="muted" aria-hidden="true" />
+                  </button>
+                )}
               </div>
-              {untakenEarlier.length > 0 && (
-                <>
-                  <div className="day-head">נוכחות שעוד לא סומנה</div>
-                  <div className="list">
-                    {untakenEarlier.slice(0, 6).map((s) => (
-                      <SessionRow
-                        key={s.id}
-                        session={s}
-                        groups={data.groupById}
-                        members={data.memberById}
-                        sub={relativeDayLabel(s.date)}
-                        end={<span className="chip warn">לסמן</span>}
-                        onClick={() => ui.open({ type: 'session', sessionId: s.id! })}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
+            </section>
+          )}
+
+          {untakenEarlier.length > 0 && (
+            <section className="section">
+              <div className="section-head">
+                <h2 className="section-title">נוכחות שעוד לא סומנה</h2>
+              </div>
+              <div className="list">
+                {untakenEarlier.slice(0, 6).map((s) => (
+                  <SessionRow
+                    key={s.id}
+                    session={s}
+                    groups={data.groupById}
+                    members={data.memberById}
+                    sub={relativeDayLabel(s.date)}
+                    end={<span className="chip warn">לסמן</span>}
+                    onClick={() => ui.open({ type: 'session', sessionId: s.id! })}
+                  />
+                ))}
+              </div>
             </section>
           )}
 
           <section className="section">
             <div className="section-head">
               <h2 className="section-title">האימונים של היום</h2>
-              <button className="link" onClick={() => ui.goTo('schedule', today)}>ללוח</button>
+              <button className="link" onClick={() => ui.goTo('schedule', today)}>ללוח המלא</button>
             </div>
             <div className="list">
               {data.todays.length === 0 && <div className="list-empty">אין אימונים היום.</div>}
@@ -225,7 +226,7 @@ export function Home() {
             </div>
             {alerts.count === 0 && data.todays.length > 0 && (
               <p className="hint" style={{ textAlign: 'center', marginTop: 14 }}>
-                אין משימות פתוחות · {membersText(data.active)} פעילים
+                אין משימות פתוחות
               </p>
             )}
           </section>

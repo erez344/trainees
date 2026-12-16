@@ -95,7 +95,7 @@ export function AttendanceSheet({ closing, onClose, memberId }: Props) {
                     </div>
                     <div className="row-sub num">{dayLabel(s.date)} · {s.start}</div>
                   </div>
-                  {guest && <span className="chip outline">השלמה</span>}
+                  {guest && <span className="chip">השלמה</span>}
                   <span className={`chip ${present === 1 ? 'ok' : present === 0 ? 'bad' : 'outline'}`}>
                     {present === 1 ? 'הגיע/ה' : present === 0 ? 'לא הגיע/ה' : 'לא סומן'}
                   </span>

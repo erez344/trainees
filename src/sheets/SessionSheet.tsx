@@ -184,7 +184,7 @@ function AttendanceRow({ name, on, absent, guest, onToggle, onLong }: {
       <span className="row-main">
         <span className="row-title">
           {name}
-          {guest && <span className="chip outline">אורח/ת</span>}
+          {guest && <span className="chip">אורח/ת</span>}
         </span>
       </span>
       <span className="check"><CheckIcon size={18} weight="bold" /></span>

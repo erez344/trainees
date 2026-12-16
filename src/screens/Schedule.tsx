@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CaretLeftIcon, CaretRightIcon } from '@phosphor-icons/react';
-import { Dot, SessionRow } from '../components/bits';
+import { SessionRow } from '../components/bits';
 import { db, type Session } from '../db';
 import {
   WEEKDAYS,
@@ -149,7 +149,6 @@ export function Schedule({ day, setDay }: { day: string; setDay: (d: string) => 
           {day === today ? 'היום' : `יום ${WEEKDAYS[parseISO(day).getDay()]}`}
           <span className="count num">{parseISO(day).getDate()}.{parseISO(day).getMonth() + 1}</span>
         </h2>
-        <button className="link" onClick={() => ui.open({ type: 'sessionEdit', date: day })}>+ אימון ביום הזה</button>
       </div>
       <div className="list">
         {daySessions.length === 0 && <div className="list-empty">אין אימונים ביום הזה.</div>}
@@ -166,7 +165,7 @@ export function Schedule({ day, setDay }: { day: string; setDay: (d: string) => 
                   s.taken ? (
                     <span className="chip ok num">{s.kind === 'personal' ? (present ? 'הגיע/ה' : 'לא הגיע/ה') : `${present} הגיעו`}</span>
                   ) : s.edited && s.ruleId != null ? (
-                    <span className="chip outline">שונה</span>
+                    <span className="chip">שונה</span>
                   ) : null
                 }
                 onClick={() => ui.open({ type: 'session', sessionId: s.id! })}
@@ -175,14 +174,6 @@ export function Schedule({ day, setDay }: { day: string; setDay: (d: string) => 
           })}
       </div>
 
-      {data && data.groups.size > 0 && (
-        <div className="chips" style={{ marginTop: 16, gap: 12 }} aria-label="מקרא">
-          {[...data.groups.values()].filter((g) => !g.archived).map((g) => (
-            <span key={g.id} className="flex row-sub"><Dot color={g.color} />{g.name}</span>
-          ))}
-          <span className="flex row-sub"><Dot color="#1e2220" />אישי</span>
-        </div>
-      )}
     </>
   );
 }
