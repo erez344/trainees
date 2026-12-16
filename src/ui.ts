@@ -17,6 +17,7 @@ export type SheetSpec =
   | { type: 'payment'; memberId?: number }
   | { type: 'charge'; memberId: number; charge?: Charge }
   | { type: 'paymentEdit'; payment: Payment }
+  | { type: 'personalNew'; memberId?: number }
   | { type: 'punch'; memberId: number }
   | { type: 'queue'; kind: QueueKind }
   | { type: 'settings' };

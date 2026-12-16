@@ -21,6 +21,7 @@ import { AttendanceSheet } from './sheets/AttendanceSheet';
 import { PayHistorySheet } from './sheets/PayHistorySheet';
 import { PaymentEditSheet } from './sheets/PaymentEditSheet';
 import { PaymentSheet } from './sheets/PaymentSheet';
+import { PersonalNewSheet } from './sheets/PersonalNewSheet';
 import { PickMembersSheet } from './sheets/PickMembersSheet';
 import { PunchSheet } from './sheets/PunchSheet';
 import { QueueSheet } from './sheets/QueueSheet';
@@ -176,15 +177,19 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
     window.scrollTo(0, 0);
   }
 
-  const fab: { label: string; run: () => void } | null = locked
-    ? null
-    : tab === 'members'
-      ? pane === 'groups'
-        ? { label: 'קבוצה חדשה', run: () => ui.open({ type: 'groupEdit' }) }
-        : { label: 'מתאמן חדש', run: () => ui.open({ type: 'memberEdit', personal: pane === 'personal' }) }
-      : tab === 'payments'
-        ? { label: 'רישום תשלום', run: () => ui.open({ type: 'payment' }) }
-        : { label: 'אימון חדש', run: () => ui.open({ type: 'sessionEdit', date: tab === 'schedule' ? day : undefined }) };
+  // The "+" adds what the screen is about. The home screen has none.
+  const fab: { label: string; run: () => void } | null =
+    locked || tab === 'home'
+      ? null
+      : tab === 'members'
+        ? pane === 'groups'
+          ? { label: 'קבוצה חדשה', run: () => ui.open({ type: 'groupEdit' }) }
+          : pane === 'personal'
+            ? { label: 'אימון אישי חדש', run: () => ui.open({ type: 'personalNew' }) }
+            : { label: 'מתאמן חדש', run: () => ui.open({ type: 'memberEdit' }) }
+        : tab === 'payments'
+          ? { label: 'רישום תשלום', run: () => ui.open({ type: 'payment' }) }
+          : { label: 'אימון חדש', run: () => ui.open({ type: 'sessionEdit', date: day }) };
 
   function renderSheet(e: Entry) {
     return <Fragment key={e.id}>{sheetFor(e)}</Fragment>;
@@ -206,6 +211,7 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
       case 'payment': return <PaymentSheet {...p} memberId={s.memberId} />;
       case 'charge': return <ChargeSheet {...p} memberId={s.memberId} charge={s.charge} />;
       case 'paymentEdit': return <PaymentEditSheet {...p} payment={s.payment} />;
+      case 'personalNew': return <PersonalNewSheet {...p} memberId={s.memberId} />;
       case 'punch': return <PunchSheet {...p} memberId={s.memberId} />;
       case 'queue': return <QueueSheet {...p} kind={s.kind} />;
       case 'settings': return <SettingsSheet {...p} />;

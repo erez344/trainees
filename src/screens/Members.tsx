@@ -73,7 +73,11 @@ export function Members({ pane, setPane }: { pane: MembersPane; setPane: (p: Mem
     }
     const liveRules = rules.filter((r) => !r.until || r.until >= today);
 
-    const personal = members.filter((m) => m.personal && m.status !== 'left');
+    // Personal: a fixed plan, or a one-off personal session coming up.
+    const upcoming = new Set(
+      (await db.sessions.where('date').aboveOrEqual(today).filter((s) => s.kind === 'personal' && s.status === 'ok').toArray()).map((s) => s.memberId),
+    );
+    const personal = members.filter((m) => (m.personal || upcoming.has(m.id!)) && m.status !== 'left');
     const extra = new Map<number, { next?: { date: string; start: string }; left?: number }>();
     for (const m of personal) {
       const next = await db.sessions
@@ -196,8 +200,8 @@ export function Members({ pane, setPane }: { pane: MembersPane; setPane: (p: Mem
             {data && data.personal.length === 0 && (
               <div className="empty">
                 <h2>אין אימונים אישיים</h2>
-                <p>מוסיפים מתאמן חדש עם אימון אישי, או מפעילים אימון אישי בכרטיס של מתאמן קיים.</p>
-                <button className="btn btn-primary btn-block" onClick={() => ui.open({ type: 'memberEdit', personal: true })}>מתאמן אישי חדש</button>
+                <p>בוחרים מתאמן, וקובעים אימון חד־פעמי או אימונים קבועים עם מחיר.</p>
+                <button className="btn btn-primary btn-block" onClick={() => ui.open({ type: 'personalNew' })}>אימון אישי חדש</button>
               </div>
             )}
             {data?.personal.map((m) => {
@@ -208,7 +212,7 @@ export function Members({ pane, setPane }: { pane: MembersPane; setPane: (p: Mem
                   <div className="row-main">
                     <div className="row-title">{m.name}<StatusChips m={m} /></div>
                     <div className="row-sub">
-                      {planText(m)}
+                      {planText(m) || 'חד־פעמי'}
                       {x?.next ? ` · הבא: ${relativeDayLabel(x.next.date)} ${x.next.start}` : ''}
                     </div>
                   </div>

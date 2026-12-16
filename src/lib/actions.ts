@@ -5,6 +5,7 @@ import {
   type Member,
   type PayMethod,
   type Payment,
+  type PersonalType,
   type PunchCard,
   type ReminderType,
   type Session,
@@ -62,9 +63,14 @@ export async function saveMember({ member, groups, slots }: MemberForm): Promise
     if (!ms.some((x) => x.groupId === groupId)) await db.memberships.add({ memberId: id, groupId, price, from: joinFrom, until: null });
   }
 
-  // Personal training: keep future sessions' billing in line with the plan.
+  // Personal training: keep future fixed sessions' billing in line with the plan
+  // (a one-off session keeps the price it was given).
   const fresh = (await db.members.get(id))!;
-  const future = await db.sessions.where('memberId').equals(id).filter((s) => s.kind === 'personal' && s.date >= today && !s.taken && !s.trial).toArray();
+  const future = await db.sessions
+    .where('memberId')
+    .equals(id)
+    .filter((s) => s.kind === 'personal' && s.ruleId != null && s.date >= today && !s.taken && !s.trial)
+    .toArray();
   const pb = personalBilling(fresh);
   for (const s of future) {
     if (s.billing !== pb.billing || s.price !== pb.price) await db.sessions.update(s.id!, pb);
@@ -73,6 +79,47 @@ export async function saveMember({ member, groups, slots }: MemberForm): Promise
 
   await syncCharges();
   return id;
+}
+
+/** A one-off personal session for a member, at its own price (0 or a trial = free). */
+export async function addPersonalSession(memberId: number, date: string, start: string, end: string, price: number, trial: boolean) {
+  const free = trial || price <= 0;
+  await saveSession({
+    kind: 'personal',
+    groupId: null,
+    memberId,
+    date,
+    origDate: date,
+    start,
+    end,
+    status: 'ok',
+    ruleId: null,
+    edited: 0,
+    billing: free ? null : 'perSession',
+    price: free ? null : price,
+    taken: 0,
+    note: '',
+    trial: trial ? 1 : 0,
+  });
+}
+
+/**
+ * Fixed personal training for a member: weekly days and times from a date on, and its price
+ * (per session or a monthly subscription). Replaces the member's previous fixed times.
+ */
+export async function setPersonalPlan(memberId: number, type: PersonalType, price: number, slots: Slot[], from: string) {
+  const m = (await db.members.get(memberId))!;
+  await saveMember({
+    member: { ...m, personal: { type, price, punchSize: m.personal?.punchSize ?? 10 } },
+    groups: new Map(
+      (await db.memberships.where('memberId').equals(memberId).toArray())
+        .filter((x) => !x.until || x.until >= todayISO())
+        .map((x) => [x.groupId, x.price ?? null]),
+    ),
+    slots: null,
+  });
+  await setSchedule({ memberId }, slots, from);
+  await syncCharges();
 }
 
 /** Leaving a group: today is the last day. Joined by mistake today → removed entirely. */
