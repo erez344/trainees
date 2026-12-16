@@ -1,23 +1,14 @@
-import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  CaretLeftIcon,
-  CoinsIcon,
-  ForkKnifeIcon,
-  PhoneIcon,
-  PlusIcon,
-  TicketIcon,
-  WhatsappLogoIcon,
-} from '@phosphor-icons/react';
-import { Avatar, Dot, PayChip, StatusChips } from '../components/bits';
+import { CaretLeftIcon, ForkKnifeIcon, PhoneIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
+import { Avatar, Dot, StatusChips } from '../components/bits';
 import { Sheet } from '../components/Sheet';
 import { db } from '../db';
 import { deleteMember, freezeMember, memberBack, memberLeft, unfreezeMember } from '../lib/actions';
 import { punchLeft } from '../lib/alerts';
 import { coverage, memberLedger } from '../lib/billing';
-import { currentMonth, daysBetween, durationSince, fullDate, monthLabel, monthName, relativeDayLabel, todayISO } from '../lib/dates';
+import { currentMonth, daysBetween, durationSince, fullDate, monthName, relativeDayLabel, todayISO } from '../lib/dates';
 import { hasPhone, openWhatsApp } from '../lib/messages';
-import { countText, fmtMoney } from '../lib/money';
+import { fmtMoney } from '../lib/money';
 import { activeSlots, membershipOn } from '../lib/schedule';
 import { attendanceRate, memberAttendance } from '../lib/attendance';
 import { useSettings } from '../lib/settings';
@@ -30,7 +21,6 @@ interface Props { closing: boolean; onClose: () => void; memberId: number }
 export function MemberSheet({ closing, onClose, memberId }: Props) {
   const ui = useUI();
   const settings = useSettings();
-  const [showAllMonths, setShowAllMonths] = useState(false);
 
   const data = useLiveQuery(async () => {
     const m = await db.members.get(memberId);
@@ -69,7 +59,6 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
   const { m, ledger } = data;
   const today = todayISO();
   const nutritionPrice = m.nutritionPrice ?? settings.nutritionPrice;
-  const months = showAllMonths ? ledger.months : ledger.months.slice(0, 4);
 
   async function freeze() {
     if (!confirm(`להקפיא את המנוי של ${m!.name}?\nמהחודש הבא לא יצאו חיובים, תזכורות והתראות היעדרות, עד שמבטלים את ההקפאה.`)) return;
@@ -93,62 +82,86 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
   const seenText = m.lastSeen
     ? m.lastSeen === today
       ? 'היום'
-      : `לפני ${daysBetween(m.lastSeen, today)} ימים · ${fullDate(m.lastSeen)}`
-    : 'עדיין לא נרשמה נוכחות';
+      : `לפני ${daysBetween(m.lastSeen, today)} ימים`
+    : 'עוד לא נרשמה';
+
+  const att = data.month;
+  const attText = att.held === 0 ? 'עוד לא היו החודש' : `${att.came} מתוך ${att.held}${att.rate != null ? ` · ${att.rate}%` : ''}`;
+  const since = `מאז ${fullDate(m.startDate)} (${durationSince(m.startDate)})`;
+  const payStatus =
+    ledger.balance > 0
+      ? ledger.open.map((l) => monthName(l.month)).join(', ')
+      : data.ahead.length
+        ? `שולם מראש: ${data.ahead.map((x) => (x.paid >= x.total - 0.001 ? monthName(x.month) : `${monthName(x.month)} חלקית`)).join(', ')}`
+        : 'אין חוב פתוח';
 
   return (
-    <Sheet title={m.name} closing={closing} onClose={onClose}>
+    <Sheet
+      title={m.name}
+      closing={closing}
+      onClose={onClose}
+      menu={[
+        { label: 'עריכת פרטים', onClick: () => ui.open({ type: 'memberEdit', member: m }) },
+        { label: 'אימון אישי נוסף', onClick: () => ui.open({ type: 'sessionEdit', memberId }), hidden: !m.personal },
+        { label: 'הקפאת מנוי', onClick: freeze, hidden: m.status !== 'active' },
+        { label: 'ביטול הקפאה', onClick: () => unfreezeMember(memberId), hidden: m.status !== 'frozen' },
+        { label: 'הפסיק/ה להתאמן', onClick: leave, hidden: m.status === 'left' },
+        { label: 'חזר/ה להתאמן', onClick: () => memberBack(memberId), hidden: m.status !== 'left' },
+        { label: 'מחיקה', onClick: remove, danger: true },
+      ]}
+    >
       <div className="profile">
         <Avatar name={m.name} size="lg" />
         <div className="grow">
-          <div className="row-sub">
-            מתאמן/ת כבר {durationSince(m.startDate)} · מאז {fullDate(m.startDate)}
-          </div>
-          <div className="flex" style={{ flexWrap: 'wrap', marginTop: 4, gap: 6 }}>
+          <div className="flex" style={{ flexWrap: 'wrap', gap: 6 }}>
             <StatusChips m={m} />
             {m.status === 'frozen' && m.frozenUntil && <span className="chip">עד {fullDate(m.frozenUntil)}</span>}
-            {!!m.nutrition && <span className="chip"><ForkKnifeIcon size={13} weight="fill" />תזונה</span>}
-            {m.phone && <span className="row-sub ltr num">{m.phone}</span>}
           </div>
+          <div className="row-sub">{since}</div>
+        </div>
+        <div className="contact">
+          <button className="wa" disabled={!hasPhone(m.phone)} onClick={() => openWhatsApp(m.phone)} aria-label="וואטסאפ">
+            <WhatsappLogoIcon size={22} />
+          </button>
+          <a href={hasPhone(m.phone) ? `tel:${m.phone.replace(/[^\d+]/g, '')}` : undefined} aria-disabled={!hasPhone(m.phone)} aria-label="שיחה">
+            <PhoneIcon size={20} />
+          </a>
         </div>
       </div>
 
-      <div className="quick">
-        <button className="btn btn-wa" disabled={!hasPhone(m.phone)} onClick={() => openWhatsApp(m.phone)}>
-          <WhatsappLogoIcon size={24} />וואטסאפ
+      <div className="list" style={{ marginBottom: 22 }}>
+        <button className="row" onClick={() => ui.open({ type: 'payment', memberId })}>
+          <div className="row-main">
+            <div className="row-title">תשלום</div>
+            <div className="row-sub">{payStatus}</div>
+          </div>
+          <span className="amount num" style={{ color: ledger.balance > 0 ? 'var(--bad)' : 'var(--ok)' }}>
+            {ledger.balance > 0 ? fmtMoney(ledger.balance) : 'הכול שולם'}
+          </span>
+          <CaretLeftIcon size={16} className="muted" aria-hidden="true" />
         </button>
-        <a className="btn btn-quiet" href={hasPhone(m.phone) ? `tel:${m.phone.replace(/[^\d+]/g, '')}` : undefined} aria-disabled={!hasPhone(m.phone)}>
-          <PhoneIcon size={24} />שיחה
-        </a>
-        <button className="btn btn-soft" onClick={() => ui.open({ type: 'payment', memberId })}>
-          <CoinsIcon size={24} />תשלום
+        <button className="row" onClick={() => ui.open({ type: 'attendance', memberId })}>
+          <div className="row-main">
+            <div className="row-title">נוכחות</div>
+            <div className="row-sub">לאחרונה: {seenText}</div>
+          </div>
+          <span className="num" style={{ color: att.rate != null && att.rate < 50 ? 'var(--bad)' : undefined }}>{attText}</span>
+          <CaretLeftIcon size={16} className="muted" aria-hidden="true" />
         </button>
-      </div>
-
-      {/* ------------------------------------------------ balance */}
-      <div className="panel panel-pad">
-        <div className="flex" style={{ justifyContent: 'space-between' }}>
-          <div>
-            <div className="row-sub">{ledger.balance > 0 ? 'נשאר לתשלום' : 'מצב תשלומים'}</div>
-            <div className="big-number num" style={{ color: ledger.balance > 0 ? 'var(--bad)' : undefined }}>
-              {ledger.balance <= 0 ? 'הכול שולם' : fmtMoney(ledger.balance)}
+        {data.punch && (
+          <button className="row" onClick={() => ui.open({ type: 'punch', memberId })}>
+            <div className="row-main">
+              <div className="row-title">כרטיסייה</div>
+              <div className="row-sub">{data.punch.cards.length ? 'לחיצה לכרטיסייה חדשה' : 'עדיין לא נרכשה כרטיסייה'}</div>
             </div>
-          </div>
-          {ledger.open.length > 0 && (
-            <span className="row-sub" style={{ textAlign: 'end' }}>
-              {ledger.open.map((l) => monthLabel(l.month)).join(', ')}
+            <span className="num" style={{ color: data.punch.left <= 1 ? 'var(--bad)' : undefined }}>
+              {data.punch.left <= 0 ? (data.punch.left < 0 ? `חריגה של ${-data.punch.left}` : 'נגמרה') : `נשארו ${data.punch.left}`}
             </span>
-          )}
-        </div>
-        {data.ahead.length > 0 && (
-          <div className="row-sub" style={{ marginTop: 6, color: 'var(--ok)' }}>
-            שולם מראש:{' '}
-            {data.ahead.map((x) => (x.paid >= x.total - 0.001 ? `${monthName(x.month)} ✓` : `${monthName(x.month)} (${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)})`)).join(' · ')}
-          </div>
+            <CaretLeftIcon size={16} className="muted" aria-hidden="true" />
+          </button>
         )}
       </div>
 
-      {/* ------------------------------------------------ plan */}
       <div className="section-head"><h3 className="section-title">מה כלול</h3></div>
       <div className="list" style={{ marginBottom: 16 }}>
         {data.groups.map(({ x, g }) => (
@@ -156,9 +169,9 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
             <Dot color={g.color} />
             <div className="row-main">
               <div className="row-title">{g.name}</div>
-              <div className="row-sub">{x.from > today ? `מצטרף/ת ב־${fullDate(x.from)}` : `בקבוצה מאז ${fullDate(x.from)}`}</div>
+              {x.from > today && <div className="row-sub">מצטרף/ת ב־{fullDate(x.from)}</div>}
             </div>
-            <span className="amount num">{fmtMoney(x.price ?? g.price)}{x.price != null && <span className="chip" style={{ marginInlineStart: 6 }}>מחיר מיוחד</span>}</span>
+            <span className="num muted">{fmtMoney(x.price ?? g.price)}{x.price != null ? ' · מחיר מיוחד' : ''}</span>
           </button>
         ))}
         {m.personal && (
@@ -169,93 +182,20 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
               <div className="row-sub">
                 {planText(m)}
                 {data.slots.length ? ` · ${slotsText(data.slots)}` : ''}
+                {data.next ? ` · הבא: ${relativeDayLabel(data.next.date)} ${data.next.start}` : ''}
               </div>
-              {data.next && <div className="row-sub">הבא: {relativeDayLabel(data.next.date)} {data.next.start}</div>}
             </div>
-            <button className="btn btn-quiet btn-sm" onClick={() => ui.open({ type: 'sessionEdit', memberId })}>
-              <PlusIcon size={16} />אימון
-            </button>
           </div>
         )}
         {!!m.nutrition && (
           <div className="row">
             <ForkKnifeIcon size={18} className="muted" />
             <div className="row-main"><div className="row-title">תוכנית תזונה</div></div>
-            <span className="amount num">{fmtMoney(nutritionPrice)}</span>
+            <span className="num muted">{fmtMoney(nutritionPrice)}</span>
           </div>
         )}
         {!data.groups.length && !m.personal && !m.nutrition && <div className="list-empty">לא משויך/ת לקבוצה או לאימון אישי.</div>}
       </div>
-
-      {data.punch && (
-        <div className="panel panel-pad flex" style={{ justifyContent: 'space-between' }}>
-          <div>
-            <div className="row-sub">נשארו בכרטיסייה</div>
-            <div className="big-number num" style={{ color: data.punch.left <= 1 ? 'var(--bad)' : undefined }}>
-              {data.punch.left <= 0 ? (data.punch.left < 0 ? `חריגה של ${-data.punch.left}` : 'נגמרה') : data.punch.left}
-            </div>
-            <div className="row-sub">{data.punch.cards.length === 1 ? 'כרטיסייה אחת עד היום' : data.punch.cards.length ? `${data.punch.cards.length} כרטיסיות עד היום` : 'עדיין לא נרכשה כרטיסייה'}</div>
-          </div>
-          <button className="btn btn-dark btn-sm" onClick={() => ui.open({ type: 'punch', memberId })}>
-            <TicketIcon size={18} />כרטיסייה חדשה
-          </button>
-        </div>
-      )}
-
-      {/* ------------------------------------------------ attendance */}
-      <div className="section-head"><h3 className="section-title">נוכחות</h3></div>
-      <div className="panel">
-        <div className="kv"><span>הגיע/ה לאחרונה</span><span>{seenText}</span></div>
-        <div className="kv">
-          <span>אימונים החודש</span>
-          <span className="num">
-            {data.month.held === 0 ? 'עדיין לא היו' : `הגיע/ה ל־${data.month.came} מתוך ${data.month.held}`}
-          </span>
-        </div>
-        <div className="kv">
-          <span>אחוז הגעה החודש</span>
-          <span className="num">
-            {data.month.rate == null ? '—' : <span className="ltr" style={{ color: data.month.rate < 50 ? 'var(--bad)' : undefined }}>{data.month.rate}%</span>}
-          </span>
-        </div>
-        {(data.month.unmarked > 0 || data.month.extra > 0) && (
-          <div className="sub-row" style={{ paddingTop: 0 }}>
-            <p className="hint" style={{ margin: 0 }}>
-              {[
-                data.month.unmarked > 0 ? `${data.month.unmarked === 1 ? 'באימון אחד' : `ב־${data.month.unmarked} אימונים`} עוד לא סומנה נוכחות (לא נכנס לאחוז)` : '',
-                data.month.extra > 0 ? `הגיע/ה גם ל־${countText(data.month.extra)} נוספים (השלמה)` : '',
-              ].filter(Boolean).join(' · ')}
-            </p>
-          </div>
-        )}
-        <button className="row" style={{ minHeight: 48, color: 'var(--accent)', fontWeight: 500 }} onClick={() => ui.open({ type: 'attendance', memberId })}>
-          <div className="row-main">פירוט נוכחות מלא</div>
-          <CaretLeftIcon size={16} className="muted" />
-        </button>
-      </div>
-
-      {/* ------------------------------------------------ money history */}
-      <div className="section-head">
-        <h3 className="section-title">תשלומים</h3>
-        <button className="link" onClick={() => ui.open({ type: 'payHistory', memberId })}>פירוט מלא</button>
-      </div>
-      <div className="list" style={{ marginBottom: 8 }}>
-        {months.length === 0 && <div className="list-empty">עדיין אין חיובים.</div>}
-        {months.map((l) => (
-          <button key={l.month} className="row" style={{ minHeight: 50 }} onClick={() => ui.open({ type: 'payment', memberId })}>
-            <div className="row-main"><div className="row-title">{monthLabel(l.month)}</div></div>
-            <span className="num">{fmtMoney(l.total)}</span>
-            <span style={{ minWidth: 64, textAlign: 'end' }}><PayChip status={l.status} /></span>
-          </button>
-        ))}
-      </div>
-      {ledger.months.length > 4 && (
-        <button className="link" style={{ marginBottom: 8 }} onClick={() => setShowAllMonths(!showAllMonths)}>
-          {showAllMonths ? 'פחות' : `כל ${ledger.months.length} החודשים`}
-        </button>
-      )}
-
-      <div style={{ height: 12 }} />
 
       {data.pastGroups.length > 0 && (
         <p className="hint" style={{ marginBottom: 16 }}>
@@ -263,18 +203,6 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
         </p>
       )}
       {m.note && <div className="note-box" style={{ display: 'block', whiteSpace: 'pre-wrap' }}>{m.note}</div>}
-
-      <div className="list actions" style={{ marginBottom: 8 }}>
-        <button className="row" onClick={() => ui.open({ type: 'memberEdit', member: m })}>עריכת פרטים</button>
-        {m.status === 'active' && <button className="row" onClick={freeze}>הקפאת מנוי</button>}
-        {m.status === 'frozen' && <button className="row" onClick={() => unfreezeMember(memberId)}>ביטול הקפאה</button>}
-        {m.status !== 'left' ? (
-          <button className="row" onClick={leave}>הפסיק/ה להתאמן</button>
-        ) : (
-          <button className="row" onClick={() => memberBack(memberId)}>חזר/ה להתאמן</button>
-        )}
-        <button className="row danger" onClick={remove}>מחיקה</button>
-      </div>
     </Sheet>
   );
 }

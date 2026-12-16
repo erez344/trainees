@@ -1,13 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  CaretLeftIcon,
-  CloudArrowUpIcon,
-  CoinsIcon,
-  GearSixIcon,
-  HandWavingIcon,
-  ReceiptIcon,
-  TicketIcon,
-} from '@phosphor-icons/react';
+import { GearSixIcon } from '@phosphor-icons/react';
 import { SessionRow } from '../components/bits';
 import { db, getSetting } from '../db';
 import { computeAlerts } from '../lib/alerts';
@@ -69,31 +61,12 @@ export function Home() {
   const today = todayISO();
   const untakenEarlier = alerts.untaken.filter((s) => s.date < today);
 
-  const todos: { kind: QueueKind; n: number; title: string; sub: string; icon: React.ReactNode; tone: string }[] = [];
-  if (alerts.payDue.length)
-    todos.push({
-      kind: 'pay', n: alerts.payDue.length, tone: 'accent', icon: <ReceiptIcon size={22} />,
-      title: `תזכורות תשלום ל${monthName(month)}`,
-      sub: fmtMoney(alerts.payDue.reduce((n, x) => n + x.owed, 0)),
-    });
-  if (alerts.debts.length)
-    todos.push({
-      kind: 'debt', n: alerts.debts.length, tone: 'bad', icon: <CoinsIcon size={22} />,
-      title: 'חובות פתוחים',
-      sub: fmtMoney(alerts.debts.reduce((n, d) => n + d.ledger.balance, 0)),
-    });
-  if (alerts.absent.length)
-    todos.push({
-      kind: 'absent', n: alerts.absent.length, tone: 'warn', icon: <HandWavingIcon size={22} />,
-      title: 'הרבה זמן לא הגיעו',
-      sub: `${settings.absenceDays} ימים ויותר בלי אימון`,
-    });
-  if (alerts.punch.length)
-    todos.push({
-      kind: 'punch', n: alerts.punch.length, tone: 'warn', icon: <TicketIcon size={22} />,
-      title: 'כרטיסיות שנגמרות',
-      sub: 'נשאר אימון אחד או פחות',
-    });
+  // What needs doing, as a few small tiles: a number and a word each.
+  const todos: { kind: QueueKind; n: number; label: string; tone: string }[] = [];
+  if (alerts.payDue.length) todos.push({ kind: 'pay', n: alerts.payDue.length, tone: '', label: 'לתזכורת תשלום' });
+  if (alerts.debts.length) todos.push({ kind: 'debt', n: alerts.debts.length, tone: 'bad', label: 'חובות פתוחים' });
+  if (alerts.absent.length) todos.push({ kind: 'absent', n: alerts.absent.length, tone: 'warn', label: 'לא הגיעו מזמן' });
+  if (alerts.punch.length) todos.push({ kind: 'punch', n: alerts.punch.length, tone: 'warn', label: 'כרטיסיות נגמרות' });
 
   const pct = data.expected > 0 ? Math.min(100, Math.round((data.collected / data.expected) * 100)) : 0;
   const empty = data.members.length === 0 && data.groupById.size === 0;
@@ -108,7 +81,11 @@ export function Home() {
           </p>
           <h1 className="title">{new Date().toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' })}</h1>
         </div>
-        <button className="icon-btn" onClick={() => ui.open({ type: 'settings' })} aria-label="הגדרות">
+        <button
+          className={`icon-btn${data.needsBackup ? ' has-dot' : ''}`}
+          onClick={() => ui.open({ type: 'settings' })}
+          aria-label={data.needsBackup ? 'הגדרות — כדאי לשמור גיבוי' : 'הגדרות'}
+        >
           <GearSixIcon size={24} />
         </button>
       </header>
@@ -128,55 +105,32 @@ export function Home() {
         </div>
       ) : (
         <>
-          <button className="summary" onClick={() => ui.goTo('payments')}>
-            <div className="summary-label">נגבה ב{monthName(month)}</div>
+          <button className="summary plain" onClick={() => ui.goTo('payments')}>
             <div className="summary-amount num">
               {fmtMoney(data.collected)}
               {data.expected > 0 && <small>מתוך {fmtMoney(data.expected)}</small>}
             </div>
             <div className="bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>
-            <div className="summary-foot">
-              <span><b className="num">{data.total}</b> מתאמנים</span>
-              <span><b className="num">{data.groupById.size}</b> קבוצות</span>
-              <span><b className="num">{data.monthSessions}</b> אימונים החודש</span>
+            <div className="summary-line">
+              נגבה ב{monthName(month)} · <span className="num">{data.total}</span> מתאמנים · <span className="num">{data.monthSessions}</span> אימונים החודש
             </div>
           </button>
 
-          {(todos.length > 0 || data.needsBackup) && (
-            <section className="section">
-              <div className="section-head">
-                <h2 className="section-title">לטיפול</h2>
-              </div>
-              <div className="list">
-                {todos.map((t) => (
-                  <button key={t.kind} className="row" onClick={() => ui.open({ type: 'queue', kind: t.kind })}>
-                    <span className={`todo-icon ${t.tone}`}>{t.icon}</span>
-                    <span className="row-main">
-                      <span className="row-title">{t.title}</span>
-                      <span className="row-sub">{t.sub}</span>
-                    </span>
-                    <span className="todo-n num">{t.n}</span>
-                    <CaretLeftIcon size={16} className="muted" aria-hidden="true" />
-                  </button>
-                ))}
-                {data.needsBackup && (
-                  <button className="row" onClick={() => ui.open({ type: 'settings' })}>
-                    <span className="todo-icon"><CloudArrowUpIcon size={22} /></span>
-                    <span className="row-main">
-                      <span className="row-title">כדאי לגבות</span>
-                      <span className="row-sub">המידע שמור רק בטלפון הזה</span>
-                    </span>
-                    <CaretLeftIcon size={16} className="muted" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </section>
+          {todos.length > 0 && (
+            <div className="todo-tiles" style={{ gridTemplateColumns: `repeat(${Math.min(todos.length, 4)}, minmax(0, 1fr))` }}>
+              {todos.map((t) => (
+                <button key={t.kind} className={`todo-tile ${t.tone}`} onClick={() => ui.open({ type: 'queue', kind: t.kind })}>
+                  <b>{t.n}</b>
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </div>
           )}
 
           {untakenEarlier.length > 0 && (
             <section className="section">
               <div className="section-head">
-                <h2 className="section-title">נוכחות שעוד לא סומנה</h2>
+                <h2 className="section-title">לסמן נוכחות</h2>
               </div>
               <div className="list">
                 {untakenEarlier.slice(0, 6).map((s) => (
@@ -186,7 +140,7 @@ export function Home() {
                     groups={data.groupById}
                     members={data.memberById}
                     sub={relativeDayLabel(s.date)}
-                    end={<span className="chip warn">לסמן</span>}
+                    end={<span className="chip accent">סימון</span>}
                     onClick={() => ui.open({ type: 'session', sessionId: s.id! })}
                   />
                 ))}
@@ -196,8 +150,8 @@ export function Home() {
 
           <section className="section">
             <div className="section-head">
-              <h2 className="section-title">האימונים של היום</h2>
-              <button className="link" onClick={() => ui.goTo('schedule', today)}>ללוח המלא</button>
+              <h2 className="section-title">היום</h2>
+              <button className="link" onClick={() => ui.goTo('schedule', today)}>ללוח</button>
             </div>
             <div className="list">
               {data.todays.length === 0 && <div className="list-empty">אין אימונים היום.</div>}
@@ -214,7 +168,7 @@ export function Home() {
                       s.taken ? (
                         <span className="chip ok num">{s.kind === 'personal' ? (present ? 'הגיע/ה' : 'לא הגיע/ה') : `${present} הגיעו`}</span>
                       ) : ended ? (
-                        <span className="chip warn">לסמן נוכחות</span>
+                        <span className="chip accent">סימון</span>
                       ) : s.start <= now ? (
                         <span className="chip accent">עכשיו</span>
                       ) : null
@@ -224,11 +178,6 @@ export function Home() {
                 );
               })}
             </div>
-            {alerts.count === 0 && data.todays.length > 0 && (
-              <p className="hint" style={{ textAlign: 'center', marginTop: 14 }}>
-                אין משימות פתוחות
-              </p>
-            )}
           </section>
         </>
       )}

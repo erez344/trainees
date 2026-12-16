@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
-import { XIcon } from '@phosphor-icons/react';
+import { DotsThreeIcon, XIcon } from '@phosphor-icons/react';
 
 interface Props {
   title: string;
@@ -7,7 +7,11 @@ interface Props {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  /** Less used actions, behind one "⋯" button in the header. */
+  menu?: MenuItem[];
 }
+
+export interface MenuItem { label: string; onClick: () => void; danger?: boolean; hidden?: boolean }
 
 /** Where a flick would come to rest (scroll-style deceleration). */
 const project = (v: number, rate = 0.998) => ((v / 1000) * rate) / (1 - rate);
@@ -19,7 +23,9 @@ const rubberband = (x: number, d: number, c = 0.55) => (x * d * c) / (d + c * Ma
  * The top of the sheet can be dragged down to close it: it follows the finger, and a flick
  * carries it the rest of the way.
  */
-export function Sheet({ title, closing, onClose, children, footer }: Props) {
+export function Sheet({ title, closing, onClose, children, footer, menu }: Props) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const items = menu?.filter((m) => !m.hidden) ?? [];
   const ref = useRef<HTMLDivElement>(null);
   const scrim = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -97,11 +103,38 @@ export function Sheet({ title, closing, onClose, children, footer }: Props) {
           <div className="sheet-grab" aria-hidden="true" />
           <div className="sheet-head">
             <h2 className="sheet-title">{title}</h2>
-            <button className="icon-btn" onClick={onClose} aria-label="סגירה">
-              <XIcon size={18} weight="bold" />
-            </button>
+            <div className="flex" style={{ gap: 8 }}>
+              {items.length > 0 && (
+                <button className="icon-btn" onClick={() => setMenuOpen(!menuOpen)} aria-label="עוד פעולות" aria-expanded={menuOpen}>
+                  <DotsThreeIcon size={22} weight="bold" />
+                </button>
+              )}
+              <button className="icon-btn" onClick={onClose} aria-label="סגירה">
+                <XIcon size={18} weight="bold" />
+              </button>
+            </div>
           </div>
         </div>
+        {menuOpen && (
+          <>
+            <div className="menu-scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+            <div className="menu" role="menu">
+              {items.map((m) => (
+                <button
+                  key={m.label}
+                  role="menuitem"
+                  className={m.danger ? 'danger' : undefined}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    m.onClick();
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         <div className="sheet-body">{children}</div>
         {footer && <div className="sheet-foot">{footer}</div>}
       </div>

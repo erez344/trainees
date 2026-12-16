@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CaretLeftIcon, CheckIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
-import { PaymentRow } from '../components/PaymentRow';
+import { CheckIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
 import { Sheet } from '../components/Sheet';
 import { db, type Charge, type PayMethod } from '../db';
 import { markReminded, payItems, receivePayment } from '../lib/actions';
@@ -69,20 +68,13 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   );
   const data = useLiveQuery(async () => {
     if (mid === '') return null;
-    const [member, ledger, cover, payments] = await Promise.all([
-      db.members.get(mid),
-      memberLedger(mid),
-      coverage(mid),
-      db.payments.where('memberId').equals(mid).toArray(),
-    ]);
-    const recent = payments.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt).slice(0, 3);
-    return { member, ledger, cover, recent };
+    const [member, ledger, cover] = await Promise.all([db.members.get(mid), memberLedger(mid), coverage(mid)]);
+    return { member, ledger, cover };
   }, [mid]);
 
   const ledger = data?.ledger;
   const member = data?.member;
   const cover = data?.cover ?? [];
-  const recent = data?.recent ?? [];
   const lines = (ledger?.months ?? []).filter((l) => l.month === month || l.status !== 'paid');
   const open = lines.flatMap((l) => l.unpaid);
   const owed = open.reduce((n, c) => n + due(c), 0);
@@ -148,6 +140,14 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
       title={member ? member.name : 'רישום תשלום'}
       closing={closing}
       onClose={onClose}
+      menu={
+        member && !receiving
+          ? [
+              { label: 'כל התשלומים ושליחת פירוט', onClick: () => ui.open({ type: 'payHistory', memberId: member.id! }) },
+              { label: 'הוספת חיוב חד־פעמי', onClick: () => ui.open({ type: 'charge', memberId: member.id! }) },
+            ]
+          : undefined
+      }
       footer={
         member &&
         (receiving ? (
@@ -157,10 +157,12 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
           </>
         ) : (
           <>
-            <button className="btn btn-wa" disabled={!open.length || !hasPhone(member.phone)} onClick={sendMessage}>
-              <WhatsappLogoIcon size={20} />בקשת תשלום
-            </button>
             <button className="btn btn-primary" onClick={startReceiving}>קיבלתי תשלום</button>
+            {open.length > 0 && (
+              <button className="btn btn-wa btn-icon" disabled={!hasPhone(member.phone)} onClick={sendMessage} aria-label="בקשת תשלום בוואטסאפ">
+                <WhatsappLogoIcon size={24} />
+              </button>
+            )}
           </>
         ))
       }
@@ -302,29 +304,9 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
             </div>
           )}
 
-          {recent.length > 0 && (
-            <div style={{ marginBottom: 18 }}>
-              <div className="section-head">
-                <h3 className="section-title">התקבל לאחרונה</h3>
-              </div>
-              <div className="list">
-                {recent.map((p) => <PaymentRow key={p.id} p={p} />)}
-              </div>
-              <p className="hint">לחיצה ארוכה על תשלום — עריכה או ביטול.</p>
-            </div>
+          {open.length > 0 && (
+            <p className="hint">{hasPhone(member.phone) ? 'כפתור הוואטסאפ למטה שולח בקשת תשלום עם הפירוט.' : 'כדי לשלוח בקשת תשלום צריך מספר טלפון בכרטיס המתאמן.'}</p>
           )}
-
-          <div className="list actions" style={{ marginBottom: 8 }}>
-            <button className="row" onClick={() => ui.open({ type: 'payHistory', memberId: member.id! })}>
-              <div className="row-main">כל התשלומים</div>
-              <CaretLeftIcon size={16} className="muted" />
-            </button>
-            <button className="row" onClick={() => ui.open({ type: 'charge', memberId: member.id! })}>
-              <div className="row-main">הוספת חיוב חד־פעמי</div>
-              <CaretLeftIcon size={16} className="muted" />
-            </button>
-          </div>
-          {!hasPhone(member.phone) && open.length > 0 && <p className="hint">כדי לשלוח בקשת תשלום צריך מספר טלפון בכרטיס המתאמן.</p>}
         </>
       )}
     </Sheet>
