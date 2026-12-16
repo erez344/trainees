@@ -20,8 +20,8 @@ import { Sheet } from '../components/Sheet';
 import { db } from '../db';
 import { deleteMember, freezeMember, memberBack, memberLeft, unfreezeMember } from '../lib/actions';
 import { punchLeft } from '../lib/alerts';
-import { isPaid, memberLedger } from '../lib/billing';
-import { shortDate, currentMonth, daysBetween, durationSince, fullDate, monthLabel, relativeDayLabel, todayISO } from '../lib/dates';
+import { coverage, isPaid, memberLedger } from '../lib/billing';
+import { shortDate, currentMonth, daysBetween, durationSince, fullDate, monthLabel, monthName, relativeDayLabel, todayISO } from '../lib/dates';
 import { hasPhone, openWhatsApp } from '../lib/messages';
 import { countText, fmtMoney } from '../lib/money';
 import { activeSlots, membershipOn } from '../lib/schedule';
@@ -42,7 +42,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
     const m = await db.members.get(memberId);
     if (!m) return { m: null };
     const today = todayISO();
-    const [ms, groups, ledger, monthLines, slots, cards, next] = await Promise.all([
+    const [ms, groups, ledger, monthLines, slots, cards, next, cover] = await Promise.all([
       db.memberships.where('memberId').equals(memberId).toArray(),
       db.groups.toArray(),
       memberLedger(memberId),
@@ -50,6 +50,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
       activeSlots({ memberId }),
       db.punchCards.where('memberId').equals(memberId).toArray(),
       db.sessions.where('memberId').equals(memberId).filter((s) => s.kind === 'personal' && s.status === 'ok' && s.date >= today).toArray(),
+      (m.credit ?? 0) > 0 ? coverage(memberId) : Promise.resolve([]),
     ]);
     const gById = new Map(groups.map((g) => [g.id!, g]));
     next.sort((a, b) => (a.date === b.date ? a.start.localeCompare(b.start) : a.date.localeCompare(b.date)));
@@ -61,6 +62,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
         .filter((r) => r.g),
       pastGroups: ms.filter((x) => x.until && x.until < today).map((x) => ({ x, g: gById.get(x.groupId) })),
       ledger,
+      ahead: cover.filter((x) => x.future && x.paid > 0),
       month: attendanceRate(monthLines),
       slots,
       punch: m.personal?.type === 'punch' ? { left: await punchLeft(memberId), cards } : null,
@@ -144,9 +146,10 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
             </span>
           )}
         </div>
-        {(m.credit ?? 0) > 0 && (
+        {data.ahead.length > 0 && (
           <div className="row-sub" style={{ marginTop: 6, color: 'var(--ok)' }}>
-            זכות של {fmtMoney(m.credit!)} (שולם מראש) — מתקזז לבד בחודש הבא
+            שולם מראש:{' '}
+            {data.ahead.map((x) => (x.paid >= x.total - 0.001 ? `${monthName(x.month)} ✓` : `${monthName(x.month)} (${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)})`)).join(' · ')}
           </div>
         )}
       </div>

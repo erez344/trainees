@@ -396,3 +396,55 @@ export async function memberForecast(memberId: number, count: number) {
   const f = await forecast(months);
   return f.map((x) => ({ month: x.month, row: x.rows.find((r) => r.member.id === memberId) ?? null }));
 }
+
+// ---------------------------------------------------------------------------
+// Coverage — the trainer's view of payments: month by month, how much is paid
+// ---------------------------------------------------------------------------
+
+export interface MonthCover {
+  month: string;
+  total: number;
+  paid: number;
+  /** a month that hasn't started yet (paid in advance) */
+  future: boolean;
+}
+
+/**
+ * Every month that matters for a member: months still open (and this month), then the coming
+ * months — with what is paid on each. Money paid in advance shows on the coming months in order.
+ */
+export async function coverage(memberId: number, ahead = 12): Promise<MonthCover[]> {
+  const cur = currentMonth();
+  const [m, ledger, coming] = await Promise.all([db.members.get(memberId), memberLedger(memberId), memberForecast(memberId, ahead)]);
+  const out: MonthCover[] = ledger.months
+    .filter((l) => l.month <= cur && (l.month === cur || l.status !== 'paid'))
+    .map((l) => ({ month: l.month, total: l.total, paid: l.covered, future: false }))
+    .reverse();
+  let money = round2(m?.credit ?? 0);
+  for (const c of coming) {
+    const total = c.row?.total ?? 0;
+    if (total <= 0) continue;
+    const use = Math.min(money, total);
+    money = round2(money - use);
+    out.push({ month: c.month, total, paid: use, future: true });
+  }
+  return out;
+}
+
+/** What happens when `amount` more is paid: fills the months in order. */
+export function spread(months: MonthCover[], amount: number): { months: (MonthCover & { added: number })[]; leftover: number } {
+  let left = round2(amount);
+  const out = months.map((x) => {
+    const add = Math.max(0, Math.min(left, round2(x.total - x.paid)));
+    left = round2(left - add);
+    return { ...x, paid: round2(x.paid + add), added: add };
+  });
+  return { months: out, leftover: left };
+}
+
+/** Short text of a month's state: "שולם" / "שולם 30 מתוך 320 · נשאר 290" / "לא שולם". */
+export function coverText(x: MonthCover): string {
+  if (x.paid >= x.total - 0.001) return x.future ? 'שולם מראש' : 'שולם';
+  if (x.paid > 0) return `שולם ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)} · נשאר ${fmtMoney(round2(x.total - x.paid))}`;
+  return 'לא שולם';
+}

@@ -96,7 +96,7 @@ export async function exportExcel(): Promise<boolean> {
     ]);
   const receivedRows: Cell[][] = payments
     .sort((a, b) => b.date.localeCompare(a.date))
-    .map((p) => [memberName.get(p.memberId) ?? 'נמחק', fullDate(p.date), p.amount, METHOD[p.method] ?? '']);
+    .map((p) => [memberName.get(p.memberId) ?? 'נמחק', fullDate(p.date), p.amount, METHOD[p.method] ?? '', p.note || null]);
 
   // ------------------------------------------------ attendance (every marked session)
   const sessionById = new Map(sessions.map((s) => [s.id!, s]));
@@ -124,10 +124,10 @@ export async function exportExcel(): Promise<boolean> {
   });
 
   const blob = await writeExcelFile([
-    sheet('מתאמנים', ['שם', 'טלפון', 'התחיל/ה', 'מצב', 'קבוצות', 'אימון אישי', 'מחיר אישי', 'זמנים אישיים', 'תזונה', 'נשאר לתשלום', 'זכות', 'הגיע/ה לאחרונה', 'אימונים החודש', 'אחוז הגעה החודש', 'הערה'], memberRows, [20, 14, 11, 10, 26, 14, 11, 24, 7, 13, 9, 14, 14, 15, 24]),
+    sheet('מתאמנים', ['שם', 'טלפון', 'התחיל/ה', 'מצב', 'קבוצות', 'אימון אישי', 'מחיר אישי', 'זמנים אישיים', 'תזונה', 'נשאר לתשלום', 'שולם מראש', 'הגיע/ה לאחרונה', 'אימונים החודש', 'אחוז הגעה החודש', 'הערה'], memberRows, [20, 14, 11, 10, 26, 14, 11, 24, 7, 13, 9, 14, 14, 15, 24]),
     sheet('קבוצות', ['קבוצה', 'מחיר חודשי', 'ימים ושעות', 'מספר מתאמנים', 'מתאמנים', 'מצב', 'הערה'], groupRows, [20, 12, 34, 13, 60, 9, 24]),
     sheet('תשלומים', ['מתאמן', 'חודש', 'פריט', 'סכום', 'מצב', 'שולם בתאריך', 'נשאר'], chargeRows, [20, 14, 30, 10, 10, 13, 10]),
-    sheet('סכומים שהתקבלו', ['מתאמן', 'תאריך', 'סכום', 'אופן תשלום'], receivedRows, [20, 12, 10, 14]),
+    sheet('סכומים שהתקבלו', ['מתאמן', 'תאריך', 'סכום', 'אופן תשלום', 'עבור'], receivedRows, [20, 12, 10, 14, 34]),
     sheet('נוכחות', ['תאריך', 'יום', 'שעה', 'אימון', 'מתאמן', 'הגיע/ה'], attRows, [11, 9, 7, 22, 20, 11]),
   ] as never).toBlob();
 

@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CalendarPlusIcon, CaretLeftIcon, CheckIcon, CoinsIcon, ListChecksIcon, PencilSimpleIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
+import { CaretLeftIcon, CheckIcon, CoinsIcon, ListChecksIcon, PencilSimpleIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
 import { Sheet } from '../components/Sheet';
 import { PayChip } from '../components/bits';
 import { db, type Charge, type PayMethod } from '../db';
-import { markReminded, receivePayment, setPaid, spendCredit } from '../lib/actions';
-import { due, isOverdue, isPaid, memberForecast, memberLedger } from '../lib/billing';
+import { markReminded, receivePayment, setPaid } from '../lib/actions';
+import { coverText, coverage, due, isOverdue, isPaid, memberLedger, spread, type MonthCover } from '../lib/billing';
 import { currentMonth, fullDate, monthLabel, monthName, todayISO } from '../lib/dates';
 import { fmtMoney, parseAmount } from '../lib/money';
 import { hasPhone, openWhatsApp, payMessage } from '../lib/messages';
@@ -24,16 +24,24 @@ export function itemStatus(c: Charge): string {
   return 'לא שולם';
 }
 
+/** "דצמבר · ינואר (30 ₪)" — which months a payment went to. */
+function spreadNote(months: (MonthCover & { added: number })[], leftover: number): string {
+  const parts = months
+    .filter((x) => x.added > 0)
+    .map((x) => (x.paid >= x.total - 0.001 ? monthName(x.month) : `${monthName(x.month)} (${fmtMoney(x.added)})`));
+  if (leftover > 0) parts.push(`${fmtMoney(leftover)} לחודשים הבאים`);
+  return parts.join(' · ');
+}
+
 /**
- * Payment: every item of the month (group, personal training, nutrition…) with a "paid" tick.
- * Older months that still have something open are listed too. Money received in any amount pays the
- * oldest items first; anything extra is kept as credit for next month.
+ * Payment, the simple way: "he paid X" — and the money goes to the months in order: what's open
+ * first, then the coming months. Paid 350 on a 320 month → December paid, January already has 30.
+ * Each item can also be ticked as paid on its own.
  */
 export function PaymentSheet({ closing, onClose, memberId }: Props) {
   const ui = useUI();
   const [mid, setMid] = useState<number | ''>(memberId ?? '');
-  const [receiving, setReceiving] = useState<false | 'amount' | 'ahead'>(false);
-  const [ahead, setAhead] = useState(1);
+  const [receiving, setReceiving] = useState(false);
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(todayISO());
   const [method, setMethod] = useState<PayMethod>('cash');
@@ -45,26 +53,30 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   );
   const data = useLiveQuery(async () => {
     if (mid === '') return null;
-    const [member, ledger, coming] = await Promise.all([db.members.get(mid), memberLedger(mid), memberForecast(mid, 12)]);
-    return { member, ledger, coming };
+    const [member, ledger, cover] = await Promise.all([db.members.get(mid), memberLedger(mid), coverage(mid)]);
+    return { member, ledger, cover };
   }, [mid]);
 
   const ledger = data?.ledger;
   const member = data?.member;
-  const credit = member?.credit ?? 0;
+  const cover = data?.cover ?? [];
   const lines = (ledger?.months ?? []).filter((l) => l.month === month || l.status !== 'paid');
   const open = lines.flatMap((l) => l.unpaid);
   const owed = open.reduce((n, c) => n + due(c), 0);
-  const coming = data?.coming ?? [];
-  // Months already fully covered by money paid in advance, in a row from next month.
-  let prepaidUntil: string | null = null;
-  for (const c of coming) {
-    if (!c.row || c.row.prepaid < c.row.total) break;
-    prepaidUntil = c.month;
+  const ahead = cover.filter((x) => x.future && x.paid > 0);
+
+  // Quick amounts: "December · 100", "up to January · 200", …
+  const quick: { month: string; amount: number }[] = [];
+  let sum = 0;
+  for (const x of cover) {
+    const room = x.total - x.paid;
+    if (room <= 0) continue;
+    sum += room;
+    quick.push({ month: x.month, amount: sum });
+    if (quick.length === 4) break;
   }
-  /** What paying `n` months ahead costs now: what's open + the coming months − credit already there. */
-  const aheadCost = (n: number) =>
-    Math.max(0, owed + coming.slice(0, n).reduce((k, c) => k + (c.row?.total ?? 0), 0) - credit);
+  const n = parseAmount(amount);
+  const preview = spread(cover, n);
 
   async function toggle(c: Charge) {
     await setPaid([c], !isPaid(c));
@@ -76,31 +88,17 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   }
 
   function startReceiving() {
-    setAmount(owed > 0 ? String(owed) : '');
+    setAmount(quick.length ? String(quick[0].amount) : '');
     setDate(todayISO());
-    setReceiving('amount');
-  }
-
-  function startAhead(n = 1) {
-    setAhead(n);
-    setAmount(String(aheadCost(n)));
-    setDate(todayISO());
-    setReceiving('ahead');
+    setReceiving(true);
   }
 
   async function receive() {
-    const n = parseAmount(amount);
     if (!member || n <= 0) return;
-    const r = await receivePayment(member.id!, n, date, method);
+    const note = spreadNote(preview.months, preview.leftover);
+    const r = await receivePayment(member.id!, n, date, method, note);
     setReceiving(false);
-    const extra = r.credit > 0 ? ` · ${fmtMoney(r.credit)} נשמרו לחודשים הבאים` : '';
-    ui.toast(`התקבלו ${fmtMoney(n)}${r.used ? ` · כיסה ${fmtMoney(r.used)}` : ''}${extra}`, { label: 'ביטול', run: r.undo });
-  }
-
-  async function applyCreditNow() {
-    if (!member) return;
-    const used = await spendCredit(member.id!);
-    ui.toast(used ? `קוזזו ${fmtMoney(used)} מהזכות` : 'אין מה לקזז');
+    ui.toast(`נרשם: ${fmtMoney(n)} · ${note}`, { label: 'ביטול', run: r.undo });
   }
 
   async function sendMessage() {
@@ -145,69 +143,54 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
             <span>{open.length ? 'נשאר לתשלום' : 'הכול שולם 🎉'}</span>
             {open.length > 0 && <span className="num">{fmtMoney(owed)}</span>}
           </div>
-          {credit > 0 && (
-            <div className="calc" style={{ background: 'var(--ok-bg)', color: 'var(--ok)' }}>
-              <span>
-                זכות (שולם מראש)
-                <span className="row-sub" style={{ display: 'block', color: 'inherit' }}>
-                  {prepaidUntil ? `מכסה עד ${monthLabel(prepaidUntil)} · מתקזז לבד` : 'מתקזז לבד בחודש הבא'}
-                </span>
-              </span>
-              <span className="flex" style={{ gap: 8 }}>
-                <span className="num">{fmtMoney(credit)}</span>
-                {open.length > 0 && <button className="chip ok" style={{ boxShadow: 'inset 0 0 0 1px currentColor' }} onClick={applyCreditNow}>קיזוז עכשיו</button>}
-              </span>
-            </div>
-          )}
 
           {receiving ? (
             <div className="panel panel-pad" style={{ marginBottom: 14 }}>
-              {receiving === 'ahead' && (
+              <label className="field">
+                <span className="label">כמה {member.name.split(' ')[0]} שילם/ה?</span>
+                <div className="input-wrap">
+                  <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+                  <span className="suffix">₪</span>
+                </div>
+              </label>
+              {quick.length > 0 && (
+                <div className="chips" style={{ marginBottom: 12 }}>
+                  {quick.map((q, i) => (
+                    <button key={q.month} className="pick" aria-pressed={n === q.amount} onClick={() => setAmount(String(q.amount))}>
+                      {i === 0 ? monthName(q.month) : `עד ${monthName(q.month)}`} · {fmtMoney(q.amount)}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {n > 0 && (
                 <>
-                  <span className="label">לכמה חודשים קדימה</span>
-                  <div className="chips" style={{ marginBottom: 10 }}>
-                    {[1, 2, 3, 6, 12].map((n) => (
-                      <button key={n} className="pick" aria-pressed={ahead === n} onClick={() => startAhead(n)}>
-                        {n === 1 ? 'חודש' : `${n} חודשים`}
-                      </button>
-                    ))}
-                  </div>
+                  <span className="label">הכסף נרשם כך</span>
                   <div className="list" style={{ marginBottom: 12 }}>
-                    {owed > 0 && (
-                      <div className="row" style={{ minHeight: 40 }}>
-                        <div className="row-main"><div className="row-sub">מה שפתוח עכשיו</div></div>
-                        <span className="num">{fmtMoney(owed)}</span>
-                      </div>
-                    )}
-                    {coming.slice(0, ahead).map((c) => (
-                      <div key={c.month} className="row" style={{ minHeight: 40 }}>
-                        <div className="row-main"><div className="row-sub">{monthLabel(c.month)}</div></div>
-                        <span className="num">{fmtMoney(c.row?.total ?? 0)}</span>
-                      </div>
-                    ))}
-                    {credit > 0 && (
-                      <div className="row" style={{ minHeight: 40 }}>
-                        <div className="row-main"><div className="row-sub">פחות זכות קיימת</div></div>
-                        <span className="num" style={{ color: 'var(--ok)' }}>−{fmtMoney(credit)}</span>
+                    {preview.months.filter((x) => x.added > 0).map((x) => {
+                      const full = x.paid >= x.total - 0.001;
+                      return (
+                        <div key={x.month} className="row" style={{ minHeight: 44 }}>
+                          <div className="row-main">
+                            <div className="row-title" style={{ fontSize: 15 }}>{monthLabel(x.month)}</div>
+                            <div className="row-sub" style={{ color: full ? 'var(--ok)' : 'var(--warn)' }}>
+                              {full ? `✓ ${x.future ? 'שולם מראש' : 'שולם'}` : `שולם ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)} · נשאר ${fmtMoney(x.total - x.paid)}`}
+                            </div>
+                          </div>
+                          <span className="num">{fmtMoney(x.added)}</span>
+                        </div>
+                      );
+                    })}
+                    {preview.leftover > 0 && (
+                      <div className="row" style={{ minHeight: 44 }}>
+                        <div className="row-main"><div className="row-sub">נשמר לחודשים הבאים</div></div>
+                        <span className="num">{fmtMoney(preview.leftover)}</span>
                       </div>
                     )}
                   </div>
                 </>
               )}
-              <label className="field">
-                <span className="label">{receiving === 'ahead' ? 'סכום לתשלום (אפשר לשנות)' : 'כמה התקבל'}</span>
-                <div className="input-wrap">
-                  <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
-                  <span className="suffix">₪</span>
-                </div>
-                <p className="hint">
-                  {receiving === 'ahead'
-                    ? `קודם נסגר מה שפתוח, והשאר נשמר כזכות שמתקזזת לבד בתחילת כל חודש (${coming.slice(0, ahead).map((c) => monthName(c.month)).join(', ')}).`
-                    : parseAmount(amount) > owed
-                      ? `${fmtMoney(parseAmount(amount) - owed)} מעבר למה שפתוח יישמרו כזכות ויתקזזו בחודש הבא.`
-                      : 'הסכום מכסה קודם את הפריטים הישנים ביותר.'}
-                </p>
-              </label>
+
               <div className="chips" style={{ marginBottom: 12 }}>
                 {METHODS.map((m) => (
                   <button key={m} className="pick" aria-pressed={method === m} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>
@@ -219,24 +202,17 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
               </label>
               <div className="btn-row" style={{ marginTop: 0 }}>
                 <button className="btn btn-quiet" onClick={() => setReceiving(false)}>ביטול</button>
-                <button className="btn btn-primary" disabled={parseAmount(amount) <= 0 || !date} onClick={receive}>שמירה</button>
+                <button className="btn btn-primary" disabled={n <= 0 || !date} onClick={receive}>שמירה</button>
               </div>
             </div>
           ) : (
-            <div className="btn-row" style={{ marginTop: 0, marginBottom: 14 }}>
-              <button className="btn btn-soft" onClick={startReceiving}>
-                <CoinsIcon size={20} />קיבלתי סכום
-              </button>
-              <button className="btn btn-soft" onClick={() => startAhead(1)}>
-                <CalendarPlusIcon size={20} />תשלום מראש
-              </button>
-            </div>
+            <button className="btn btn-soft btn-block" style={{ marginBottom: 14 }} onClick={startReceiving}>
+              <CoinsIcon size={20} />קיבלתי תשלום
+            </button>
           )}
 
-          <p className="hint" style={{ marginTop: -4, marginBottom: 12 }}>לוחצים על פריט כדי לסמן שהוא שולם היום (או לבטל את הסימון).</p>
-
           {lines.length === 0 && (
-            <div className="list"><div className="list-empty">אין חיובים החודש. מוסיפים קבוצה, אימון אישי או תזונה בעריכת המתאמן.</div></div>
+            <div className="list" style={{ marginBottom: 14 }}><div className="list-empty">אין חיובים החודש. מוסיפים קבוצה, אימון אישי או תזונה בעריכת המתאמן.</div></div>
           )}
           {lines.map((l) => (
             <div key={l.month} style={{ marginBottom: 14 }}>
@@ -269,6 +245,30 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
               </div>
             </div>
           ))}
+
+          {ahead.length > 0 && (
+            <div style={{ marginBottom: 14 }}>
+              <div className="section-head" style={{ marginTop: 0 }}>
+                <h3 className="section-title">שולם מראש</h3>
+              </div>
+              <div className="list">
+                {ahead.map((x) => {
+                  const full = x.paid >= x.total - 0.001;
+                  return (
+                    <div key={x.month} className="row" style={{ minHeight: 52 }}>
+                      <div className="row-main">
+                        <div className="row-title" style={{ fontSize: 15 }}>{monthLabel(x.month)}</div>
+                        <div className="row-sub" style={{ color: full ? 'var(--ok)' : 'var(--warn)' }}>{coverText(x)}</div>
+                      </div>
+                      <span className="amount num">{fmtMoney(x.paid)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <p className="hint" style={{ marginTop: -4, marginBottom: 10 }}>לחיצה על פריט מסמנת שהוא שולם (או מבטלת את הסימון).</p>
           <button className="link" style={{ marginBottom: 12 }} onClick={() => ui.open({ type: 'charge', memberId: member.id! })}>+ פריט נוסף (חד־פעמי)</button>
           <div className="list" style={{ marginBottom: 8 }}>
             <button className="row" style={{ minHeight: 48 }} onClick={() => ui.open({ type: 'payHistory', memberId: member.id! })}>

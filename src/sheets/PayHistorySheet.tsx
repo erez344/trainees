@@ -4,7 +4,7 @@ import { PaperPlaneTiltIcon } from '@phosphor-icons/react';
 import { PayChip } from '../components/bits';
 import { Sheet } from '../components/Sheet';
 import { db } from '../db';
-import { due, isPaid, memberLedger } from '../lib/billing';
+import { coverText, coverage, due, isPaid, memberLedger } from '../lib/billing';
 import { fullDate, monthLabel } from '../lib/dates';
 import { PERIOD_LABEL, hasPhone, paymentReport, periodStart, sendText, type Period } from '../lib/messages';
 import { fmtMoney } from '../lib/money';
@@ -21,15 +21,17 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
 
   const data = useLiveQuery(async () => {
     const from = periodStart(period);
-    const [member, ledger, payments] = await Promise.all([
+    const [member, ledger, payments, cover] = await Promise.all([
       db.members.get(memberId),
       memberLedger(memberId),
       db.payments.where('memberId').equals(memberId).toArray(),
+      coverage(memberId),
     ]);
     const months = ledger.months.filter((l) => l.month >= from.slice(0, 7));
     return {
       member,
       months,
+      ahead: cover.filter((x) => x.future && x.paid > 0),
       payments: payments.filter((p) => p.date >= from).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt),
       charged: months.reduce((n, l) => n + l.total, 0),
       paid: months.reduce((n, l) => n + l.covered, 0),
@@ -42,7 +44,7 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
 
   async function send() {
     const s = await loadSettings();
-    const how = await sendText(m.phone, paymentReport(m, data!.months, data!.payments, period, s));
+    const how = await sendText(m.phone, paymentReport(m, data!.months, data!.payments, data!.ahead, period, s));
     if (how === 'copied') ui.toast('הפירוט הועתק — אפשר להדביק בכל הודעה');
   }
 
@@ -68,11 +70,23 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
         <div className="tile ok"><b className="num">{fmtMoney(data.paid)}</b><span>שולם</span></div>
         <div className={`tile ${data.owed > 0 ? 'bad' : ''}`}><b className="num">{fmtMoney(data.owed)}</b><span>נשאר</span></div>
       </div>
-      {(m.credit ?? 0) > 0 && (
-        <div className="calc" style={{ background: 'var(--ok-bg)', color: 'var(--ok)' }}>
-          <span>זכות לחודש הבא</span>
-          <span className="num">{fmtMoney(m.credit!)}</span>
-        </div>
+      {data.ahead.length > 0 && (
+        <section style={{ marginBottom: 16 }}>
+          <div className="section-head" style={{ marginTop: 0 }}>
+            <h3 className="section-title">שולם מראש</h3>
+          </div>
+          <div className="list">
+            {data.ahead.map((x) => (
+              <div key={x.month} className="row" style={{ minHeight: 52 }}>
+                <div className="row-main">
+                  <div className="row-title" style={{ fontSize: 15 }}>{monthLabel(x.month)}</div>
+                  <div className="row-sub" style={{ color: x.paid >= x.total - 0.001 ? 'var(--ok)' : 'var(--warn)' }}>{coverText(x)}</div>
+                </div>
+                <span className="amount num">{fmtMoney(x.paid)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {data.months.length === 0 && <div className="list" style={{ marginBottom: 16 }}><div className="list-empty">אין חיובים בתקופה הזו.</div></div>}
@@ -105,7 +119,10 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
             {data.payments.map((p) => (
               <div key={p.id} className="row" style={{ minHeight: 48 }}>
                 <div className="time-col" style={{ width: 'auto' }}>{fullDate(p.date)}</div>
-                <div className="row-main"><div className="row-sub">{METHOD_LABEL[p.method]}</div></div>
+                <div className="row-main">
+                  <div className="row-sub">{METHOD_LABEL[p.method]}</div>
+                  {p.note && <div className="row-sub" style={{ fontSize: 12 }}>עבור: {p.note}</div>}
+                </div>
                 <span className="amount num" style={{ color: 'var(--ok)' }}>{fmtMoney(p.amount)}</span>
               </div>
             ))}

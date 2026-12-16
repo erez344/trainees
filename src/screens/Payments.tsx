@@ -178,7 +178,7 @@ function Forecast({ month }: { month: string }) {
         <div className="tile"><b className="num">{f.sessions.total}</b><span>אימונים</span></div>
       </div>
       <p className="hint" style={{ marginTop: 10 }}>
-        תחזית לפי המצב היום. ב־1 ב{monthName(month)} החיובים נוצרים לבד, ומה ששולם מראש מתקזז מהם אוטומטית.
+        תחזית לפי המצב היום. ב־1 ב{monthName(month)} החיובים נוצרים לבד, ומה ששולם מראש כבר רשום עליהם.
       </p>
 
       <section className="section">

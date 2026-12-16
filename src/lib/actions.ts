@@ -231,7 +231,8 @@ export async function refreshSeen(memberIds: number[]) {
 
 /** Marks items as paid / not paid. Returns an undo. */
 export async function setPaid(charges: Charge[], paid: boolean, date = todayISO()): Promise<() => Promise<void>> {
-  const before = charges.map((c) => ({ ...c }));
+  const ids = [...new Set(charges.map((c) => c.memberId))];
+  const before = (await Promise.all(ids.map((id) => db.charges.where('memberId').equals(id).toArray()))).flat();
   const members = new Map<number, number>();
   // Un-marking an item that was paid from money the member gave: that money goes back to their credit.
   if (!paid) for (const c of charges) if (c.fromCredit) members.set(c.memberId, (members.get(c.memberId) ?? 0) + c.fromCredit);
@@ -246,6 +247,9 @@ export async function setPaid(charges: Charge[], paid: boolean, date = todayISO(
       await db.members.update(id, { credit: round2((m?.credit ?? 0) + back) });
     }
   });
+  // That money still exists: it pays something else that's open, or the coming months.
+  const unmarked = new Set(charges.map((c) => c.key));
+  for (const id of members.keys()) await applyCredit(id, date, (c) => !unmarked.has(c.key));
   return async () => {
     await db.charges.bulkPut(before);
     for (const [id, c] of creditBefore) await db.members.update(id, { credit: c });
@@ -256,10 +260,10 @@ export async function setPaid(charges: Charge[], paid: boolean, date = todayISO(
  * Money received (any amount): pays open items oldest first; whatever is left stays as credit
  * and is used up by the next items automatically.
  */
-export async function receivePayment(memberId: number, amount: number, date: string, method: PayMethod) {
+export async function receivePayment(memberId: number, amount: number, date: string, method: PayMethod, note = '') {
   const [m, charges] = await Promise.all([db.members.get(memberId), db.charges.where('memberId').equals(memberId).toArray()]);
   const before = { credit: m?.credit ?? 0, charges };
-  const paymentId = await db.payments.add({ memberId, amount, date, method, note: '', createdAt: Date.now() });
+  const paymentId = await db.payments.add({ memberId, amount, date, method, note, createdAt: Date.now() });
   await db.members.update(memberId, { credit: round2((m?.credit ?? 0) + amount) });
   const used = await applyCredit(memberId, date);
   const credit = (await db.members.get(memberId))?.credit ?? 0;

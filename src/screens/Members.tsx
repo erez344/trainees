@@ -279,6 +279,6 @@ export function Members({ pane, setPane }: { pane: MembersPane; setPane: (p: Mem
 
 function Balance({ amount }: { amount: number }) {
   if (amount > 0) return <span className="amount bad num">{fmtMoney(amount)}</span>;
-  if (amount < 0) return <span className="chip ok num">זכות {fmtMoney(-amount)}</span>;
+  if (amount < 0) return <span className="chip ok num">שולם מראש {fmtMoney(-amount)}</span>;
   return null;
 }

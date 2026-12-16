@@ -1,6 +1,6 @@
 import type { Group, Member, Payment } from '../db';
 import type { AttendanceLine } from './attendance';
-import { due, type MonthLine } from './billing';
+import { due, type MonthCover, type MonthLine } from './billing';
 import { dayLabel, fullDate, monthName } from './dates';
 import { fmtMoney, countText } from './money';
 import type { AppSettings, Templates } from './settings';
@@ -104,6 +104,7 @@ export function paymentReport(
   m: Member,
   lines: MonthLine[],
   payments: Payment[],
+  ahead: MonthCover[],
   period: Period,
   s: AppSettings,
 ): string {
@@ -117,11 +118,15 @@ export function paymentReport(
   }
   if (payments.length) {
     out.push('', '*תשלומים שהתקבלו*');
-    for (const p of payments) out.push(`• ${fullDate(p.date)}: ${fmtMoney(p.amount)} (${METHOD_TEXT[p.method]})`);
+    for (const p of payments) out.push(`• ${fullDate(p.date)}: ${fmtMoney(p.amount)} (${METHOD_TEXT[p.method]})${p.note ? ` — עבור ${p.note}` : ''}`);
   }
   const owed = lines.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
   out.push('', owed > 0 ? `נשאר לתשלום: ${fmtMoney(owed)}` : 'הכול שולם, תודה! ✓');
-  if ((m.credit ?? 0) > 0) out.push(`זכות לחודש הבא: ${fmtMoney(m.credit!)}`);
+  if (ahead.length) {
+    out.push('', '*שולם מראש*');
+    for (const x of ahead)
+      out.push(`• ${monthName(x.month)}: ${x.paid >= x.total - 0.001 ? `✓ שולם (${fmtMoney(x.total)})` : `שולם ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)}`}`);
+  }
   const sig = sign(s);
   if (sig) out.push('', sig);
   return out.join('\n');
