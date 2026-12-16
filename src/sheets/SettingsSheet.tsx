@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CaretDownIcon, DownloadSimpleIcon, KeyIcon, ShieldCheckIcon, UploadSimpleIcon } from '@phosphor-icons/react';
+import { CaretDownIcon, DownloadSimpleIcon, FileXlsIcon, KeyIcon, ShieldCheckIcon, UploadSimpleIcon } from '@phosphor-icons/react';
 import { Sheet } from '../components/Sheet';
 import { db } from '../db';
 import { bootstrap } from '../lib/actions';
@@ -64,6 +64,15 @@ export function SettingsSheet({ closing, onClose }: Props) {
       if (await exportBackup()) ui.toast('הגיבוי נשמר');
     } catch {
       ui.toast('הגיבוי לא הצליח, אפשר לנסות שוב');
+    }
+  }
+
+  async function doExcel() {
+    try {
+      const { exportExcel } = await import('../lib/exportExcel');
+      if (await exportExcel()) ui.toast('קובץ האקסל נוצר');
+    } catch {
+      ui.toast('יצירת הקובץ לא הצליחה, אפשר לנסות שוב');
     }
   }
 
@@ -182,6 +191,14 @@ export function SettingsSheet({ closing, onClose }: Props) {
         </button>
       </div>
       <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => doImport(e.target.files?.[0])} />
+
+      <span className="label">ייצוא לאקסל</span>
+      <p className="hint" style={{ marginTop: 0, marginBottom: 10 }}>
+        קובץ אקסל עם כל המידע: מתאמנים (פרטים, קבוצות, אימון אישי, תזונה, יתרה, נוכחות החודש), קבוצות, תשלומים, סכומים שהתקבלו ונוכחות.
+      </p>
+      <button className="btn btn-soft btn-block" style={{ marginBottom: 18 }} onClick={doExcel}>
+        <FileXlsIcon size={20} />הורדת קובץ אקסל
+      </button>
 
       {!isStandalone() && (
         <div className="note-box" style={{ display: 'block' }}>

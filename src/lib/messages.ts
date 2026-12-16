@@ -1,6 +1,7 @@
-import type { Member } from '../db';
-import type { MonthLine } from './billing';
-import { monthName } from './dates';
+import type { Group, Member, Payment } from '../db';
+import type { AttendanceLine } from './attendance';
+import { due, type MonthLine } from './billing';
+import { dayLabel, fullDate, monthName } from './dates';
 import { fmtMoney, countText } from './money';
 import type { AppSettings, Templates } from './settings';
 
@@ -27,8 +28,10 @@ const sign = (s: AppSettings) => [s.signature, s.businessName].filter(Boolean).j
 export function payMessage(m: Member, lines: MonthLine[], s: AppSettings): string {
   const open = lines.filter((l) => l.unpaid.length);
   const several = open.length > 1;
-  const details = open.flatMap((l) => l.unpaid.map((c) => `• ${c.label}${several ? ` (${monthName(l.month)})` : ''}: ${fmtMoney(c.amount)}`));
-  const owed = open.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + c.amount, 0), 0);
+  const details = open.flatMap((l) =>
+    l.unpaid.map((c) => `• ${c.label}${several ? ` (${monthName(l.month)})` : ''}: ${fmtMoney(due(c))}${c.part ? ` (נשאר מתוך ${fmtMoney(c.amount)})` : ''}`),
+  );
+  const owed = open.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
   return fill(s.templates.pay, {
     שם: firstName(m.name),
     חודש: open.map((l) => monthName(l.month)).join(', '),
@@ -74,4 +77,90 @@ export function whatsappLink(phone: string, text?: string): string {
 /** Opens WhatsApp with the message ready; the user presses send there. */
 export function openWhatsApp(phone: string, text?: string) {
   window.open(whatsappLink(phone, text), '_blank', 'noopener');
+}
+
+// ---------------------------------------------------------------------------
+// Detailed reports to send a member (what they paid and when, which sessions they came to)
+// ---------------------------------------------------------------------------
+
+export type Period = 'month' | '3m' | 'all';
+export const PERIOD_LABEL: Record<Period, string> = { month: 'החודש', '3m': '3 חודשים', all: 'הכול' };
+
+/** First day included in a period. */
+export function periodStart(p: Period): string {
+  const now = new Date();
+  if (p === 'all') return '2000-01-01';
+  const d = new Date(now.getFullYear(), now.getMonth() - (p === '3m' ? 2 : 0), 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
+const periodText = (p: Period) => (p === 'month' ? 'החודש' : p === '3m' ? '3 החודשים האחרונים' : 'מאז שהתחלת');
+
+export function paymentReport(
+  m: Member,
+  lines: MonthLine[],
+  payments: Payment[],
+  period: Period,
+  s: AppSettings,
+): string {
+  const out: string[] = [`היי ${firstName(m.name)},`, `פירוט התשלומים שלך (${periodText(period)}):`];
+  for (const l of lines) {
+    out.push('', `*${monthName(l.month)}*`);
+    for (const c of l.charges.filter((c) => c.amount > 0)) {
+      const st = c.paid === 1 || c.amount <= 0 ? `✓ שולם${c.paidAt ? ` ב־${fullDate(c.paidAt)}` : ''}` : c.part ? `שולם ${fmtMoney(c.part)}, נשאר ${fmtMoney(due(c))}` : '✗ לא שולם';
+      out.push(`• ${c.label}: ${fmtMoney(c.amount)} — ${st}`);
+    }
+  }
+  if (payments.length) {
+    out.push('', '*תשלומים שהתקבלו*');
+    for (const p of payments) out.push(`• ${fullDate(p.date)}: ${fmtMoney(p.amount)} (${METHOD_TEXT[p.method]})`);
+  }
+  const owed = lines.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
+  out.push('', owed > 0 ? `נשאר לתשלום: ${fmtMoney(owed)}` : 'הכול שולם, תודה! ✓');
+  if ((m.credit ?? 0) > 0) out.push(`זכות לחודש הבא: ${fmtMoney(m.credit!)}`);
+  const sig = sign(s);
+  if (sig) out.push('', sig);
+  return out.join('\n');
+}
+
+const METHOD_TEXT: Record<Payment['method'], string> = { cash: 'מזומן', bit: 'ביט / פייבוקס', transfer: 'העברה', card: 'אשראי', other: 'אחר' };
+
+export function attendanceReport(m: Member, lines: AttendanceLine[], period: Period, s: AppSettings, groups: Map<number, Group>): string {
+  const out: string[] = [`היי ${firstName(m.name)},`, `פירוט הנוכחות שלך (${periodText(period)}):`];
+  const byMonth = new Map<string, AttendanceLine[]>();
+  lines = lines.filter((l) => l.present !== null); // not marked yet: nothing to tell the member
+  for (const l of lines) (byMonth.get(l.session.date.slice(0, 7)) ?? byMonth.set(l.session.date.slice(0, 7), []).get(l.session.date.slice(0, 7))!).push(l);
+  for (const [month, list] of byMonth) {
+    const own = list.filter((l) => !l.guest);
+    const came = own.filter((l) => l.present === 1).length;
+    const rate = own.length ? ` (${Math.round((came / own.length) * 100)}%)` : '';
+    out.push('', `*${monthName(month)}* · הגעת ל־${came} מתוך ${own.length}${rate}`);
+    for (const { session: x, present, guest } of list) {
+      const what = x.kind === 'group' ? (groups.get(x.groupId!)?.name ?? 'קבוצה') : x.trial ? 'אימון ניסיון' : 'אימון אישי';
+      const mark = present === 1 ? '✓' : '✗';
+      out.push(`${mark} ${dayLabel(x.date)} · ${what} ${x.start}${guest ? ' (השלמה)' : ''}`);
+    }
+  }
+  if (!lines.length) out.push('', 'לא היו אימונים בתקופה הזו.');
+  const sig = sign(s);
+  if (sig) out.push('', sig);
+  return out.join('\n');
+}
+
+/** Sends a text: WhatsApp to the member when there's a phone, otherwise the phone's share menu or the clipboard. */
+export async function sendText(phone: string, text: string): Promise<'whatsapp' | 'share' | 'copied' | 'none'> {
+  if (hasPhone(phone)) {
+    openWhatsApp(phone, text);
+    return 'whatsapp';
+  }
+  if (navigator.share) {
+    try {
+      await navigator.share({ text });
+      return 'share';
+    } catch {
+      return 'none';
+    }
+  }
+  await navigator.clipboard?.writeText(text);
+  return 'copied';
 }

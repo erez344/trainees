@@ -3,11 +3,13 @@ import {
   type Charge,
   type Group,
   type Member,
+  type PayMethod,
   type PunchCard,
   type ReminderType,
   type Session,
 } from '../db';
-import { syncCharges } from './billing';
+import { applyCredit, syncCharges } from './billing';
+import { round2 } from './money';
 import { addDays, currentMonth, todayISO } from './dates';
 import { endAllRules, materializeAround, personalBilling, setSchedule, type Slot } from './schedule';
 
@@ -228,14 +230,52 @@ export async function refreshSeen(memberIds: number[]) {
 // ---------------------------------------------------------------------------
 
 /** Marks items as paid / not paid. Returns an undo. */
-export async function setPaid(charges: Charge[], paid: boolean): Promise<() => Promise<void>> {
-  const today = todayISO();
+export async function setPaid(charges: Charge[], paid: boolean, date = todayISO()): Promise<() => Promise<void>> {
   const before = charges.map((c) => ({ ...c }));
-  await db.charges.bulkPut(charges.map((c) => ({ ...c, paid: (paid ? 1 : 0) as 0 | 1, paidAt: paid ? today : null })));
+  const members = new Map<number, number>();
+  // Un-marking an item that was paid from money the member gave: that money goes back to their credit.
+  if (!paid) for (const c of charges) if (c.fromCredit) members.set(c.memberId, (members.get(c.memberId) ?? 0) + c.fromCredit);
+  const creditBefore = new Map<number, number>();
+  await db.transaction('rw', db.charges, db.members, async () => {
+    await db.charges.bulkPut(
+      charges.map((c) => ({ ...c, paid: (paid ? 1 : 0) as 0 | 1, paidAt: paid ? date : null, ...(paid ? {} : { part: 0, fromCredit: 0 }) })),
+    );
+    for (const [id, back] of members) {
+      const m = await db.members.get(id);
+      creditBefore.set(id, m?.credit ?? 0);
+      await db.members.update(id, { credit: round2((m?.credit ?? 0) + back) });
+    }
+  });
   return async () => {
     await db.charges.bulkPut(before);
+    for (const [id, c] of creditBefore) await db.members.update(id, { credit: c });
   };
 }
+
+/**
+ * Money received (any amount): pays open items oldest first; whatever is left stays as credit
+ * and is used up by the next items automatically.
+ */
+export async function receivePayment(memberId: number, amount: number, date: string, method: PayMethod) {
+  const [m, charges] = await Promise.all([db.members.get(memberId), db.charges.where('memberId').equals(memberId).toArray()]);
+  const before = { credit: m?.credit ?? 0, charges };
+  const paymentId = await db.payments.add({ memberId, amount, date, method, note: '', createdAt: Date.now() });
+  await db.members.update(memberId, { credit: round2((m?.credit ?? 0) + amount) });
+  const used = await applyCredit(memberId, date);
+  const credit = (await db.members.get(memberId))?.credit ?? 0;
+  return {
+    used,
+    credit,
+    undo: async () => {
+      await db.payments.delete(paymentId);
+      await db.charges.bulkPut(before.charges);
+      await db.members.update(memberId, { credit: before.credit });
+    },
+  };
+}
+
+/** Uses the member's credit for what is open now. */
+export const spendCredit = (memberId: number) => applyCredit(memberId, todayISO());
 
 export async function editCharge(c: Charge, amount: number, label: string) {
   await db.charges.put({ ...c, amount, label, locked: 1 });

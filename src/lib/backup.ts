@@ -20,21 +20,7 @@ export async function exportBackup(): Promise<boolean> {
   const name = `trainees-backup-${todayISO()}.json`;
   const file = new File([JSON.stringify(data)], name, { type: 'application/json' });
 
-  if (navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: 'גיבוי — המתאמנים שלי' });
-    } catch (e) {
-      if ((e as DOMException).name === 'AbortError') return false;
-      throw e;
-    }
-  } else {
-    const url = URL.createObjectURL(file);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  if (!(await saveFile(file, 'גיבוי — המתאמנים שלי'))) return false;
   await setSetting('lastBackup', Date.now());
   return true;
 }
@@ -59,4 +45,24 @@ export async function importBackup(file: File): Promise<void> {
     }
   });
   await setSetting('lastBackup', Date.now());
+}
+
+/** Hands a file to the user: the share sheet on a phone, a download elsewhere. False if dismissed. */
+export async function saveFile(file: File, title: string): Promise<boolean> {
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title });
+    } catch (e) {
+      if ((e as DOMException).name === 'AbortError') return false;
+      throw e;
+    }
+  } else {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return true;
 }

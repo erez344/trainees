@@ -216,7 +216,7 @@ export function Members({ pane, setPane }: { pane: MembersPane; setPane: (p: Mem
                     {x?.left !== undefined && (
                       <span className={`chip ${x.left <= 1 ? 'bad' : 'outline'} num`}>{x.left <= 0 ? 'נגמרה' : `נותרו ${x.left}`}</span>
                     )}
-                    <Balance amount={data.ledgers.get(m.id!)?.balance ?? 0} />
+                    <Balance amount={(data.ledgers.get(m.id!)?.balance ?? 0) - (m.credit ?? 0)} />
                   </div>
                 </button>
               );
@@ -265,7 +265,7 @@ export function Members({ pane, setPane }: { pane: MembersPane; setPane: (p: Mem
                       <div className="row-sub">{parts.length ? parts.join(' · ') : 'בלי קבוצה'}</div>
                     </div>
                     <div className="row-end">
-                      <Balance amount={data.ledgers.get(m.id!)?.balance ?? 0} />
+                      <Balance amount={(data.ledgers.get(m.id!)?.balance ?? 0) - (m.credit ?? 0)} />
                     </div>
                   </button>
                 );

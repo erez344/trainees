@@ -37,6 +37,8 @@ export interface Member {
   lastAbsent: string | null;
   /** Last time a "we miss you" message was sent. */
   nudgedAt: string | null;
+  /** money paid in advance (paid more than was due); used up automatically by the next items */
+  credit?: number;
   createdAt: number;
 }
 
@@ -134,6 +136,10 @@ export interface Charge {
   /** 1 = marked as paid (a paid item is never changed by automatic updates) */
   paid?: 0 | 1;
   paidAt?: string | null;
+  /** amount already paid while not fully paid (from money received / credit) */
+  part?: number;
+  /** how much of this item was covered from money the member gave (goes back to credit if un-marked) */
+  fromCredit?: number;
   createdAt: number;
 }
 

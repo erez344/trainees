@@ -21,7 +21,7 @@ import { db } from '../db';
 import { deleteMember, freezeMember, memberBack, memberLeft, unfreezeMember } from '../lib/actions';
 import { punchLeft } from '../lib/alerts';
 import { isPaid, memberLedger } from '../lib/billing';
-import { currentMonth, daysBetween, durationSince, fullDate, monthLabel, relativeDayLabel, todayISO } from '../lib/dates';
+import { shortDate, currentMonth, daysBetween, durationSince, fullDate, monthLabel, relativeDayLabel, todayISO } from '../lib/dates';
 import { hasPhone, openWhatsApp } from '../lib/messages';
 import { countText, fmtMoney } from '../lib/money';
 import { activeSlots, membershipOn } from '../lib/schedule';
@@ -144,6 +144,11 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
             </span>
           )}
         </div>
+        {(m.credit ?? 0) > 0 && (
+          <div className="row-sub" style={{ marginTop: 6, color: 'var(--ok)' }}>
+            זכות של {fmtMoney(m.credit!)} (שולם מראש) — מתקזז לבד בחודש הבא
+          </div>
+        )}
       </div>
 
       {/* ------------------------------------------------ plan */}
@@ -238,7 +243,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
       {/* ------------------------------------------------ money history */}
       <div className="section-head">
         <h3 className="section-title">תשלומים לפי חודש</h3>
-        <button className="link" onClick={() => ui.open({ type: 'payment', memberId })}>סימון תשלום</button>
+        <button className="link" onClick={() => ui.open({ type: 'payHistory', memberId })}>פירוט מלא ושליחה</button>
       </div>
       <div className="list" style={{ marginBottom: 8 }}>
         {months.length === 0 && <div className="list-empty">עדיין אין חיובים.</div>}
@@ -253,7 +258,7 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
               <button key={c.key} className="row" style={{ minHeight: 48 }} onClick={() => ui.open({ type: 'charge', memberId, charge: c })}>
                 <div className="row-main"><div className="row-sub" style={{ color: 'var(--ink)' }}>{c.label}{c.locked && c.kind !== 'manual' && c.kind !== 'punch' ? ' · נערך' : ''}</div></div>
                 <span className="num row-sub" style={{ color: 'var(--ink)', textDecoration: c.amount === 0 ? 'line-through' : undefined }}>{fmtMoney(c.amount)}</span>
-                {c.amount > 0 && <span className={`chip ${isPaid(c) ? 'ok' : 'bad'}`}>{isPaid(c) ? 'שולם' : 'לא שולם'}</span>}
+                {c.amount > 0 && <span className={`chip ${isPaid(c) ? 'ok' : c.part ? 'warn' : 'bad'}`}>{isPaid(c) ? (c.paidAt ? `שולם ${shortDate(c.paidAt)}` : 'שולם') : c.part ? 'חלקי' : 'לא שולם'}</span>}
               </button>
             ))}
           </div>

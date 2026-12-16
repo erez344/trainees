@@ -78,6 +78,7 @@ export function syncCharges(): Promise<void> {
 
 async function doSync() {
   const month = currentMonth();
+  const added: Charge[] = [];
   const settings = await loadSettings();
   const billedThrough = await getSetting<string | null>('billedThrough', null);
 
@@ -108,6 +109,7 @@ async function doSync() {
         const add: Charge[] = [];
         for (const mem of members) for (const c of plan(mem, m, ps)) if (!existing.has(c.key)) add.push({ ...c, paid: 0, paidAt: null, createdAt: now });
         if (add.length) await db.charges.bulkAdd(add);
+        added.push(...add);
       }
     }
 
@@ -121,12 +123,17 @@ async function doSync() {
     const del: string[] = [];
     const put: Charge[] = [];
     for (const c of current) {
-      if (c.locked || c.paid) continue;
+      if (c.locked || c.paid || c.part) continue;
       const d = desired.get(c.key);
       if (!d) del.push(c.key);
       else if (d.amount !== c.amount || d.label !== c.label) put.push({ ...c, amount: d.amount, label: d.label });
     }
-    for (const [key, d] of desired) if (!have.has(key)) put.push({ ...d, paid: 0, paidAt: null, createdAt: now });
+    for (const [key, d] of desired) {
+      if (have.has(key)) continue;
+      const c: Charge = { ...d, paid: 0, paidAt: null, createdAt: now };
+      put.push(c);
+      added.push(c);
+    }
     // Older versions charged personal sessions one by one; this month they're one item now.
     for (const c of monthCharges) if (c.kind === 'session' && !c.paid && !c.locked) del.push(c.key);
     if (del.length) await db.charges.bulkDelete(del);
@@ -134,6 +141,44 @@ async function doSync() {
   });
 
   if (billedThrough !== shiftMonth(month, -1)) await setSetting('billedThrough', shiftMonth(month, -1));
+
+  // Money paid in advance covers new items by itself (e.g. next month's subscription).
+  const newKeys = new Set(added.map((c) => c.key));
+  for (const memberId of new Set(added.map((c) => c.memberId))) {
+    const m = await db.members.get(memberId);
+    if (m?.credit && m.credit > 0) await applyCredit(memberId, todayISO(), (c) => newKeys.has(c.key));
+  }
+}
+
+/** What is still to pay on an item. */
+export const due = (c: Charge) => (c.paid === 1 ? 0 : round2(Math.max(0, c.amount - (c.part ?? 0))));
+
+/**
+ * Uses a member's credit (money paid in advance) to pay open items, oldest first.
+ * An item the credit can't fully cover gets a partial payment. Returns how much was used.
+ */
+export async function applyCredit(memberId: number, date: string, only?: (c: Charge) => boolean): Promise<number> {
+  return db.transaction('rw', db.members, db.charges, async () => {
+    const m = await db.members.get(memberId);
+    let credit = round2(m?.credit ?? 0);
+    if (!m || credit <= 0) return 0;
+    const open = (await db.charges.where('memberId').equals(memberId).toArray())
+      .filter((c) => due(c) > 0 && (!only || only(c)))
+      .sort((a, b) => a.month.localeCompare(b.month) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.createdAt - b.createdAt);
+    const used0 = credit;
+    const put: Charge[] = [];
+    for (const c of open) {
+      if (credit <= 0) break;
+      const use = Math.min(credit, due(c));
+      const part = round2((c.part ?? 0) + use);
+      const full = part >= c.amount - 0.001;
+      put.push({ ...c, part, fromCredit: round2((c.fromCredit ?? 0) + use), paid: full ? 1 : 0, paidAt: full ? date : c.paidAt ?? null });
+      credit = round2(credit - use);
+    }
+    if (put.length) await db.charges.bulkPut(put);
+    await db.members.update(memberId, { credit });
+    return round2(used0 - credit);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -176,7 +221,10 @@ export function buildLedger(charges: Charge[]): Ledger {
     line.charges.push(c);
     line.total = round2(line.total + c.amount);
     if (isPaid(c)) line.covered = round2(line.covered + Math.max(0, c.amount));
-    else line.unpaid.push(c);
+    else {
+      line.covered = round2(line.covered + (c.part ?? 0));
+      line.unpaid.push(c);
+    }
     byMonth.set(c.month, line);
   }
   const months = [...byMonth.values()];

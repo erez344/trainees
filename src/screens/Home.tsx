@@ -11,7 +11,7 @@ import {
 import { SessionRow } from '../components/bits';
 import { db, getSetting } from '../db';
 import { computeAlerts } from '../lib/alerts';
-import { currentMonth, monthName, nowTime, relativeDayLabel, todayISO } from '../lib/dates';
+import { currentMonth, monthName, monthRange, nowTime, relativeDayLabel, todayISO } from '../lib/dates';
 import { fmtMoney, membersText } from '../lib/money';
 import { bySchedule } from '../lib/schedule';
 import { useSettings } from '../lib/settings';
@@ -35,13 +35,15 @@ export function Home() {
   const data = useLiveQuery(async () => {
     if (!settings) return null;
     const today = todayISO();
-    const [members, groups, todays, charges, alerts, lastBackup] = await Promise.all([
+    const [first, last] = monthRange(month);
+    const [members, groups, todays, charges, alerts, lastBackup, monthSessions] = await Promise.all([
       db.members.toArray(),
       db.groups.toArray(),
       db.sessions.where('date').equals(today).filter((s) => s.status !== 'deleted').toArray(),
       db.charges.where('month').equals(month).toArray(),
       computeAlerts(settings),
       getSetting('lastBackup', 0),
+      db.sessions.where('date').between(first, last, true, true).filter((s) => s.status === 'ok').count(),
     ]);
     const att = await db.attendance.where('date').equals(today).toArray();
     const presentBy = new Map<number, number>();
@@ -57,6 +59,8 @@ export function Home() {
       alerts,
       needsBackup: members.length >= 3 && Date.now() - lastBackup > 30 * DAY,
       active: members.filter((m) => m.status === 'active').length,
+      total: members.filter((m) => m.status !== 'left').length,
+      monthSessions,
     };
   }, [settings, month]);
 
@@ -133,9 +137,9 @@ export function Home() {
             </div>
             <div className="bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>
             <div className="stats">
-              <div className="stat"><b className="num">{data.active}</b><span>פעילים</span></div>
+              <div className="stat"><b className="num">{data.total}</b><span>סה״כ מתאמנים</span></div>
               <div className="stat"><b className="num">{data.groupById.size}</b><span>קבוצות</span></div>
-              <div className="stat"><b className="num">{data.todays.filter((s) => s.status === 'ok').length}</b><span>אימונים היום</span></div>
+              <div className="stat"><b className="num">{data.monthSessions}</b><span>אימונים החודש</span></div>
             </div>
           </button>
 

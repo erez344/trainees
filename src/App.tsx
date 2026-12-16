@@ -18,6 +18,7 @@ import { GroupSheet } from './sheets/GroupSheet';
 import { MemberEditSheet } from './sheets/MemberEditSheet';
 import { MemberSheet } from './sheets/MemberSheet';
 import { AttendanceSheet } from './sheets/AttendanceSheet';
+import { PayHistorySheet } from './sheets/PayHistorySheet';
 import { PaymentSheet } from './sheets/PaymentSheet';
 import { PickMembersSheet } from './sheets/PickMembersSheet';
 import { PunchSheet } from './sheets/PunchSheet';
@@ -185,6 +186,7 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
       case 'sessionEdit': return <SessionEditSheet {...p} session={s.session} date={s.date} groupId={s.groupId} memberId={s.memberId} />;
       case 'member': return <MemberSheet {...p} memberId={s.memberId} />;
       case 'attendance': return <AttendanceSheet {...p} memberId={s.memberId} />;
+      case 'payHistory': return <PayHistorySheet {...p} memberId={s.memberId} />;
       case 'memberEdit': return <MemberEditSheet {...p} member={s.member} groupId={s.groupId} personal={s.personal} />;
       case 'group': return <GroupSheet {...p} groupId={s.groupId} />;
       case 'groupEdit': return <GroupEditSheet {...p} group={s.group} />;
