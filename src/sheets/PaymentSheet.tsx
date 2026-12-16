@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CaretLeftIcon, CheckIcon, PencilSimpleIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
+import { CaretLeftIcon, CheckIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
 import { PaymentRow } from '../components/PaymentRow';
 import { Sheet } from '../components/Sheet';
 import { db, type Charge, type PayMethod } from '../db';
-import { markReminded, receivePayment, setPaid } from '../lib/actions';
+import { markReminded, payItems, receivePayment } from '../lib/actions';
 import { coverText, coverage, due, isOverdue, isPaid, memberLedger, spread, type MonthCover } from '../lib/billing';
 import { currentMonth, fullDate, monthLabel, monthName, todayISO } from '../lib/dates';
-import { fmtMoney, parseAmount } from '../lib/money';
+import { fmtMoney, parseAmount, round2 } from '../lib/money';
 import { hasPhone, openWhatsApp, payMessage } from '../lib/messages';
 import { loadSettings } from '../lib/settings';
-import { useLongPress } from '../lib/useLongPress';
 import { useUI } from '../ui';
 
 interface Props { closing: boolean; onClose: () => void; memberId?: number }
@@ -34,31 +33,24 @@ function spreadNote(months: (MonthCover & { added: number })[], leftover: number
   return parts.join(' · ');
 }
 
-/** An item to tick as paid. A long press (or the pencil) opens it to change the amount. */
-function ChargeItem({ c, onToggle, onEdit }: { c: Charge; onToggle: () => void; onEdit: () => void }) {
-  const paid = isPaid(c);
-  const press = useLongPress(onEdit, onToggle);
+/** An item and how it stands. A tap opens it to change the amount (discount, half a month…). */
+function ChargeRow({ c, onEdit }: { c: Charge; onEdit: () => void }) {
+  const color = isPaid(c) ? 'var(--ok)' : c.part ? 'var(--warn)' : 'var(--bad)';
   return (
-    <div className="pay-item">
-      <button className="att-row" role="checkbox" aria-checked={paid} {...press}>
-        <span className="check"><CheckIcon size={15} weight="bold" /></span>
-        <span className="row-main">
-          <span className="row-title">{c.label}</span>
-          <span className="row-sub">{itemStatus(c)}</span>
-        </span>
-        <span className="amount num">{fmtMoney(c.amount)}</span>
-      </button>
-      <button className="icon-btn" aria-label={`עריכת ${c.label}`} onClick={onEdit}>
-        <PencilSimpleIcon size={17} />
-      </button>
-    </div>
+    <button className="row" style={{ minHeight: 52 }} onClick={onEdit} aria-label={`${c.label} — עריכה`}>
+      <div className="row-main">
+        <div className="row-title">{c.label}</div>
+        <div className="row-sub" style={{ color }}>{itemStatus(c)}</div>
+      </div>
+      <span className="amount num">{fmtMoney(c.amount)}</span>
+    </button>
   );
 }
 
 /**
- * Payment, the simple way: "he paid X" — and the money goes to the months in order: what's open
- * first, then the coming months. Paid 350 on a 320 month → December paid, January already has 30.
- * Each item can also be ticked as paid on its own.
+ * Payment, in one place: "קיבלתי תשלום" → pick what it was for (the group, nutrition…), or type
+ * another amount — that one pays the oldest open months first, then the coming months.
+ * Paid 350 on a 320 month → December paid, January already has 30.
  */
 export function PaymentSheet({ closing, onClose, memberId }: Props) {
   const ui = useUI();
@@ -67,6 +59,8 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(todayISO());
   const [method, setMethod] = useState<PayMethod>('cash');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [custom, setCustom] = useState(false);
   const month = currentMonth();
 
   const members = useLiveQuery(
@@ -104,25 +98,38 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
     quick.push({ month: x.month, amount: sum });
     if (quick.length === 4) break;
   }
-  const n = parseAmount(amount);
-  const preview = spread(cover, n);
-
-  async function toggle(c: Charge) {
-    await setPaid([c], !isPaid(c));
-  }
+  const chosen = open.filter((c) => picked.has(c.key));
+  const n = custom ? parseAmount(amount) : round2(chosen.reduce((k, c) => k + due(c), 0));
+  const preview = spread(cover, custom ? n : 0);
 
   function startReceiving() {
-    setAmount(owed > 0 ? String(owed) : quick.length ? String(quick[0].amount) : '');
+    setPicked(new Set(open.map((c) => c.key)));
+    setCustom(open.length === 0);
+    setAmount(quick.length ? String(quick[0].amount) : '');
     setDate(todayISO());
     setReceiving(true);
   }
 
+  function pick(key: string) {
+    const next = new Set(custom ? [] : picked);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    setPicked(next);
+    setCustom(false);
+  }
+
   async function receive() {
     if (!member || n <= 0) return;
-    const note = spreadNote(preview.months, preview.leftover);
-    const r = await receivePayment(member.id!, n, date, method, note);
-    setReceiving(false);
-    ui.toast(`נרשם: ${fmtMoney(n)} · ${note}`, { label: 'ביטול', run: r.undo });
+    if (custom) {
+      const note = spreadNote(preview.months, preview.leftover);
+      const r = await receivePayment(member.id!, n, date, method, note);
+      setReceiving(false);
+      ui.toast(`נרשם: ${fmtMoney(n)} · ${note}`, { label: 'ביטול', run: r.undo });
+    } else {
+      const r = await payItems(member.id!, chosen, date, method);
+      setReceiving(false);
+      ui.toast(`נרשם: ${fmtMoney(r.amount)} · ${r.note}`, { label: 'ביטול', run: r.undo });
+    }
   }
 
   async function sendMessage() {
@@ -145,7 +152,7 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
         (receiving ? (
           <>
             <button className="btn btn-quiet" onClick={() => setReceiving(false)}>ביטול</button>
-            <button className="btn btn-primary" disabled={n <= 0 || !date} onClick={receive}>שמירה</button>
+            <button className="btn btn-primary" disabled={n <= 0 || !date} onClick={receive}>{n > 0 ? `שמירה · ${fmtMoney(n)}` : 'שמירה'}</button>
           </>
         ) : (
           <>
@@ -169,46 +176,70 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
 
       {member && ledger && receiving && (
         <>
-          <label className="field">
-            <span className="label">כמה {first} שילם/ה?</span>
-            <div className="input-wrap">
-              <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
-              <span className="suffix">₪</span>
-            </div>
-          </label>
-          {quick.length > 1 && (
-            <div className="chips" style={{ marginTop: -6, marginBottom: 16 }}>
-              {quick.map((q, i) => (
-                <button key={q.month} className="pick" aria-pressed={n === q.amount} onClick={() => setAmount(String(q.amount))}>
-                  {i === 0 ? monthName(q.month) : `עד ${monthName(q.month)}`} · {fmtMoney(q.amount)}
-                </button>
-              ))}
-            </div>
-          )}
+          <span className="label">על מה {first} שילם/ה?</span>
+          <div className="list" style={{ marginBottom: 16 }}>
+            {open.map((c) => (
+              <button key={c.key} className="att-row" role="checkbox" aria-checked={!custom && picked.has(c.key)} onClick={() => pick(c.key)}>
+                <span className="check"><CheckIcon size={15} weight="bold" /></span>
+                <span className="row-main">
+                  <span className="row-title">{c.label}</span>
+                  <span className="row-sub">{monthLabel(c.month)}{c.part ? ` · נשאר מתוך ${fmtMoney(c.amount)}` : ''}</span>
+                </span>
+                <span className="amount num">{fmtMoney(due(c))}</span>
+              </button>
+            ))}
+            <button className="att-row" role="checkbox" aria-checked={custom} onClick={() => setCustom(true)}>
+              <span className="check"><CheckIcon size={15} weight="bold" /></span>
+              <span className="row-main">
+                <span className="row-title">סכום אחר</span>
+                <span className="row-sub">משלם קודם את החודשים הישנים, ואז את החודשים הבאים</span>
+              </span>
+            </button>
+          </div>
 
-          {n > 0 && (
-            <div className="list" style={{ marginBottom: 16 }}>
-              {preview.months.filter((x) => x.added > 0).map((x) => {
-                const full = x.paid >= x.total - 0.001;
-                return (
-                  <div key={x.month} className="row" style={{ minHeight: 48 }}>
-                    <div className="row-main">
-                      <div className="row-title">{monthLabel(x.month)}</div>
-                      <div className="row-sub" style={{ color: full ? 'var(--ok)' : 'var(--warn)' }}>
-                        {full ? (x.future ? 'שולם מראש' : 'שולם') : `שולם ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)} · נשאר ${fmtMoney(x.total - x.paid)}`}
-                      </div>
-                    </div>
-                    <span className="num">{fmtMoney(x.added)}</span>
-                  </div>
-                );
-              })}
-              {preview.leftover > 0 && (
-                <div className="row" style={{ minHeight: 48 }}>
-                  <div className="row-main"><div className="row-sub">נשמר לחודשים הבאים</div></div>
-                  <span className="num">{fmtMoney(preview.leftover)}</span>
+          {custom && (
+            <>
+              <label className="field">
+                <span className="label">סכום</span>
+                <div className="input-wrap">
+                  <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+                  <span className="suffix">₪</span>
+                </div>
+              </label>
+              {quick.length > 1 && (
+                <div className="chips" style={{ marginTop: -6, marginBottom: 16 }}>
+                  {quick.map((q, i) => (
+                    <button key={q.month} className="pick" aria-pressed={n === q.amount} onClick={() => setAmount(String(q.amount))}>
+                      {i === 0 ? monthName(q.month) : `עד ${monthName(q.month)}`} · {fmtMoney(q.amount)}
+                    </button>
+                  ))}
                 </div>
               )}
-            </div>
+              {n > 0 && (
+                <div className="list" style={{ marginBottom: 16 }}>
+                  {preview.months.filter((x) => x.added > 0).map((x) => {
+                    const full = x.paid >= x.total - 0.001;
+                    return (
+                      <div key={x.month} className="row" style={{ minHeight: 48 }}>
+                        <div className="row-main">
+                          <div className="row-title">{monthLabel(x.month)}</div>
+                          <div className="row-sub" style={{ color: full ? 'var(--ok)' : 'var(--warn)' }}>
+                            {full ? (x.future ? 'שולם מראש' : 'שולם') : `שולם ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)} · נשאר ${fmtMoney(x.total - x.paid)}`}
+                          </div>
+                        </div>
+                        <span className="num">{fmtMoney(x.added)}</span>
+                      </div>
+                    );
+                  })}
+                  {preview.leftover > 0 && (
+                    <div className="row" style={{ minHeight: 48 }}>
+                      <div className="row-main"><div className="row-sub">נשמר לחודשים הבאים</div></div>
+                      <span className="num">{fmtMoney(preview.leftover)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
 
           <span className="label">איך שולם</span>
@@ -242,7 +273,7 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
               </div>
               <div className="list">
                 {l.charges.filter((c) => c.amount > 0).map((c) => (
-                  <ChargeItem key={c.key} c={c} onToggle={() => toggle(c)} onEdit={() => ui.open({ type: 'charge', memberId: member.id!, charge: c })} />
+                  <ChargeRow key={c.key} c={c} onEdit={() => ui.open({ type: 'charge', memberId: member.id!, charge: c })} />
                 ))}
               </div>
             </div>

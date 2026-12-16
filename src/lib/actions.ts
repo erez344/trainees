@@ -231,68 +231,31 @@ export async function refreshSeen(memberIds: number[]) {
 // ---------------------------------------------------------------------------
 
 /**
- * Ticks items as paid / not paid. Returns an undo.
- * Ticking means the money was received, so it is recorded as a payment for exactly those items —
- * it shows with the other payments and can be fixed or cancelled like them.
+ * Money received for chosen items (e.g. the group and nutrition of December): exactly those
+ * items become paid, and the payment remembers them — cancelling it reopens them.
  */
-export async function setPaid(charges: Charge[], paid: boolean, date = todayISO()): Promise<() => Promise<void>> {
-  const ids = [...new Set(charges.map((c) => c.memberId))];
-  const before = (await Promise.all(ids.map((id) => db.charges.where('memberId').equals(id).toArray()))).flat();
-  const paysBefore = (await Promise.all(ids.map((id) => db.payments.where('memberId').equals(id).toArray()))).flat();
-  const creditBefore = new Map<number, number>();
-  for (const id of ids) creditBefore.set(id, (await db.members.get(id))?.credit ?? 0);
-  const added: number[] = [];
-
-  if (paid) {
-    for (const id of ids) {
-      const mine = charges.filter((c) => c.memberId === id && due(c) > 0);
-      if (!mine.length) continue;
-      const covers = mine.map((c) => ({ key: c.key, amount: due(c) }));
-      const amount = round2(covers.reduce((n, x) => n + x.amount, 0));
-      const note = mine.map((c) => `${c.label} (${monthName(c.month)})`).join(', ');
+export async function payItems(memberId: number, charges: Charge[], date: string, method: PayMethod) {
+  const mine = charges.filter((c) => c.memberId === memberId && due(c) > 0);
+  const before = await db.charges.where('memberId').equals(memberId).toArray();
+  const covers = mine.map((c) => ({ key: c.key, amount: due(c) }));
+  const amount = round2(covers.reduce((n, x) => n + x.amount, 0));
+  const note = mine.map((c) => `${c.label} (${monthName(c.month)})`).join(', ');
+  let paymentId = 0;
+  await db.transaction('rw', db.charges, db.payments, async () => {
+    paymentId = await db.payments.add({ memberId, amount, date, method, note, covers, createdAt: Date.now() });
+    await db.charges.bulkPut(
+      mine.map((c, i) => ({ ...c, paid: 1 as const, paidAt: date, part: c.amount, fromCredit: round2((c.fromCredit ?? 0) + covers[i].amount) })),
+    );
+  });
+  return {
+    amount,
+    note,
+    undo: async () => {
       await db.transaction('rw', db.charges, db.payments, async () => {
-        added.push(await db.payments.add({ memberId: id, amount, date, method: 'other', note, covers, createdAt: Date.now() }));
-        await db.charges.bulkPut(
-          mine.map((c, i) => ({ ...c, paid: 1 as const, paidAt: date, part: c.amount, fromCredit: round2((c.fromCredit ?? 0) + covers[i].amount) })),
-        );
+        await db.payments.delete(paymentId);
+        await db.charges.bulkPut(before);
       });
-    }
-  } else {
-    const back = new Map<number, number>();
-    await db.transaction('rw', db.charges, db.members, db.payments, async () => {
-      for (const c of charges) {
-        // The payment made by ticking this item goes away with the tick.
-        let ticked = 0;
-        for (const p of await db.payments.where('memberId').equals(c.memberId).toArray()) {
-          const share = round2((p.covers ?? []).filter((x) => x.key === c.key).reduce((n, x) => n + x.amount, 0));
-          if (share <= 0) continue;
-          ticked += share;
-          const covers = p.covers!.filter((x) => x.key !== c.key);
-          if (covers.length) await db.payments.put({ ...p, amount: round2(p.amount - share), covers });
-          else await db.payments.delete(p.id!);
-        }
-        // Money from other payments that went to this item goes back to the member's credit.
-        const rest = round2((c.fromCredit ?? 0) - ticked);
-        if (rest > 0) back.set(c.memberId, round2((back.get(c.memberId) ?? 0) + rest));
-        await db.charges.put({ ...c, paid: 0, paidAt: null, part: 0, fromCredit: 0 });
-      }
-      for (const [id, n] of back) {
-        const m = await db.members.get(id);
-        await db.members.update(id, { credit: round2((m?.credit ?? 0) + n) });
-      }
-    });
-    // That money still exists: it pays something else that's open, or the coming months.
-    const unmarked = new Set(charges.map((c) => c.key));
-    for (const id of back.keys()) await applyCredit(id, date, (c) => !unmarked.has(c.key));
-  }
-
-  return async () => {
-    await db.transaction('rw', db.charges, db.members, db.payments, async () => {
-      await db.charges.bulkPut(before);
-      for (const [id, c] of creditBefore) await db.members.update(id, { credit: c });
-      if (added.length) await db.payments.bulkDelete(added);
-      await db.payments.bulkPut(paysBefore);
-    });
+    },
   };
 }
 
