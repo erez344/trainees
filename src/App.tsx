@@ -19,6 +19,7 @@ import { MemberEditSheet } from './sheets/MemberEditSheet';
 import { MemberSheet } from './sheets/MemberSheet';
 import { AttendanceSheet } from './sheets/AttendanceSheet';
 import { PayHistorySheet } from './sheets/PayHistorySheet';
+import { PaymentEditSheet } from './sheets/PaymentEditSheet';
 import { PaymentSheet } from './sheets/PaymentSheet';
 import { PickMembersSheet } from './sheets/PickMembersSheet';
 import { PunchSheet } from './sheets/PunchSheet';
@@ -204,6 +205,7 @@ function Shell({ license, refreshLicense }: { license: LicenseState; refreshLice
       case 'pickMembers': return <PickMembersSheet {...p} groupId={s.groupId} />;
       case 'payment': return <PaymentSheet {...p} memberId={s.memberId} />;
       case 'charge': return <ChargeSheet {...p} memberId={s.memberId} charge={s.charge} />;
+      case 'paymentEdit': return <PaymentEditSheet {...p} payment={s.payment} />;
       case 'punch': return <PunchSheet {...p} memberId={s.memberId} />;
       case 'queue': return <QueueSheet {...p} kind={s.kind} />;
       case 'settings': return <SettingsSheet {...p} />;

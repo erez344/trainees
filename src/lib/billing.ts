@@ -181,6 +181,41 @@ export async function applyCredit(memberId: number, date: string, only?: (c: Cha
   });
 }
 
+/**
+ * The opposite of applyCredit: money that turns out not to have been received (a payment was
+ * cancelled or made smaller). It comes out of the unused credit first, then off the items it
+ * paid — newest first, so the oldest months stay paid. Items ticked as paid by hand stay paid.
+ */
+export async function takeBack(memberId: number, amount: number): Promise<void> {
+  await db.transaction('rw', db.members, db.charges, async () => {
+    const m = await db.members.get(memberId);
+    const credit = round2(m?.credit ?? 0);
+    let left = round2(amount);
+    const fromCredit = Math.min(credit, left);
+    left = round2(left - fromCredit);
+    await db.members.update(memberId, { credit: round2(credit - fromCredit) });
+    if (left <= 0) return;
+    const funded = (await db.charges.where('memberId').equals(memberId).toArray())
+      .filter((c) => (c.fromCredit ?? 0) > 0)
+      .sort((a, b) => b.month.localeCompare(a.month) || KIND_ORDER[b.kind] - KIND_ORDER[a.kind] || b.createdAt - a.createdAt);
+    const put: Charge[] = [];
+    for (const c of funded) {
+      if (left <= 0) break;
+      const take = Math.min(left, c.fromCredit!);
+      const byHand = c.paid === 1 && (c.part ?? 0) < c.amount - 0.001;
+      put.push({
+        ...c,
+        part: round2(Math.max(0, (c.part ?? 0) - take)),
+        fromCredit: round2(c.fromCredit! - take),
+        paid: byHand ? 1 : 0,
+        paidAt: byHand ? c.paidAt ?? null : null,
+      });
+      left = round2(left - take);
+    }
+    if (put.length) await db.charges.bulkPut(put);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Ledger — what is paid and what is still open, by month
 // ---------------------------------------------------------------------------

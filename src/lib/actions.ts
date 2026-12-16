@@ -4,11 +4,12 @@ import {
   type Group,
   type Member,
   type PayMethod,
+  type Payment,
   type PunchCard,
   type ReminderType,
   type Session,
 } from '../db';
-import { applyCredit, syncCharges } from './billing';
+import { applyCredit, syncCharges, takeBack } from './billing';
 import { round2 } from './money';
 import { addDays, currentMonth, todayISO } from './dates';
 import { endAllRules, materializeAround, personalBilling, setSchedule, type Slot } from './schedule';
@@ -276,6 +277,45 @@ export async function receivePayment(memberId: number, amount: number, date: str
       await db.members.update(memberId, { credit: before.credit });
     },
   };
+}
+
+/** Everything a payment change can touch for one member — so it can be undone. */
+async function snapshotMoney(memberId: number, payment: Payment) {
+  const [m, charges] = await Promise.all([db.members.get(memberId), db.charges.where('memberId').equals(memberId).toArray()]);
+  return async () => {
+    await db.transaction('rw', db.charges, db.members, db.payments, async () => {
+      await db.charges.bulkPut(charges);
+      await db.members.update(memberId, { credit: m?.credit ?? 0 });
+      await db.payments.put(payment);
+    });
+  };
+}
+
+/**
+ * Fix a payment that was recorded wrong (amount, date, how it was paid).
+ * A different amount moves which months are paid, as if it had been recorded that way.
+ */
+export async function editPayment(p: Payment, amount: number, date: string, method: PayMethod): Promise<() => Promise<void>> {
+  const undo = await snapshotMoney(p.memberId, p);
+  const delta = round2(amount - p.amount);
+  // The "which months" note no longer fits a different amount.
+  await db.payments.put({ ...p, amount, date, method, note: delta === 0 ? p.note : '' });
+  if (delta > 0) {
+    const m = await db.members.get(p.memberId);
+    await db.members.update(p.memberId, { credit: round2((m?.credit ?? 0) + delta) });
+    await applyCredit(p.memberId, date);
+  } else if (delta < 0) {
+    await takeBack(p.memberId, -delta);
+  }
+  return undo;
+}
+
+/** Cancel a payment: the money comes off the months it paid. */
+export async function deletePayment(p: Payment): Promise<() => Promise<void>> {
+  const undo = await snapshotMoney(p.memberId, p);
+  await db.payments.delete(p.id!);
+  await takeBack(p.memberId, p.amount);
+  return undo;
 }
 
 /** Uses the member's credit for what is open now. */

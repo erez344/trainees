@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CaretLeftIcon, CheckIcon, PencilSimpleIcon, WhatsappLogoIcon } from '@phosphor-icons/react';
+import { PaymentRow } from '../components/PaymentRow';
 import { Sheet } from '../components/Sheet';
 import { db, type Charge, type PayMethod } from '../db';
 import { markReminded, receivePayment, setPaid } from '../lib/actions';
@@ -9,6 +10,7 @@ import { currentMonth, fullDate, monthLabel, monthName, todayISO } from '../lib/
 import { fmtMoney, parseAmount } from '../lib/money';
 import { hasPhone, openWhatsApp, payMessage } from '../lib/messages';
 import { loadSettings } from '../lib/settings';
+import { useLongPress } from '../lib/useLongPress';
 import { useUI } from '../ui';
 
 interface Props { closing: boolean; onClose: () => void; memberId?: number }
@@ -32,6 +34,27 @@ function spreadNote(months: (MonthCover & { added: number })[], leftover: number
   return parts.join(' · ');
 }
 
+/** An item to tick as paid. A long press (or the pencil) opens it to change the amount. */
+function ChargeItem({ c, onToggle, onEdit }: { c: Charge; onToggle: () => void; onEdit: () => void }) {
+  const paid = isPaid(c);
+  const press = useLongPress(onEdit, onToggle);
+  return (
+    <div className="pay-item">
+      <button className="att-row" role="checkbox" aria-checked={paid} {...press}>
+        <span className="check"><CheckIcon size={15} weight="bold" /></span>
+        <span className="row-main">
+          <span className="row-title">{c.label}</span>
+          <span className="row-sub">{itemStatus(c)}</span>
+        </span>
+        <span className="amount num">{fmtMoney(c.amount)}</span>
+      </button>
+      <button className="icon-btn" aria-label={`עריכת ${c.label}`} onClick={onEdit}>
+        <PencilSimpleIcon size={17} />
+      </button>
+    </div>
+  );
+}
+
 /**
  * Payment, the simple way: "he paid X" — and the money goes to the months in order: what's open
  * first, then the coming months. Paid 350 on a 320 month → December paid, January already has 30.
@@ -52,13 +75,20 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
   );
   const data = useLiveQuery(async () => {
     if (mid === '') return null;
-    const [member, ledger, cover] = await Promise.all([db.members.get(mid), memberLedger(mid), coverage(mid)]);
-    return { member, ledger, cover };
+    const [member, ledger, cover, payments] = await Promise.all([
+      db.members.get(mid),
+      memberLedger(mid),
+      coverage(mid),
+      db.payments.where('memberId').equals(mid).toArray(),
+    ]);
+    const recent = payments.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt).slice(0, 3);
+    return { member, ledger, cover, recent };
   }, [mid]);
 
   const ledger = data?.ledger;
   const member = data?.member;
   const cover = data?.cover ?? [];
+  const recent = data?.recent ?? [];
   const lines = (ledger?.months ?? []).filter((l) => l.month === month || l.status !== 'paid');
   const open = lines.flatMap((l) => l.unpaid);
   const owed = open.reduce((n, c) => n + due(c), 0);
@@ -211,24 +241,9 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
                 <span className="row-sub num">{fmtMoney(l.total)}</span>
               </div>
               <div className="list">
-                {l.charges.filter((c) => c.amount > 0).map((c) => {
-                  const paid = isPaid(c);
-                  return (
-                    <div key={c.key} className="pay-item">
-                      <button className="att-row" role="checkbox" aria-checked={paid} onClick={() => toggle(c)}>
-                        <span className="check"><CheckIcon size={15} weight="bold" /></span>
-                        <span className="row-main">
-                          <span className="row-title">{c.label}</span>
-                          <span className="row-sub">{itemStatus(c)}</span>
-                        </span>
-                        <span className="amount num">{fmtMoney(c.amount)}</span>
-                      </button>
-                      <button className="icon-btn" aria-label={`עריכת ${c.label}`} onClick={() => ui.open({ type: 'charge', memberId: member.id!, charge: c })}>
-                        <PencilSimpleIcon size={17} />
-                      </button>
-                    </div>
-                  );
-                })}
+                {l.charges.filter((c) => c.amount > 0).map((c) => (
+                  <ChargeItem key={c.key} c={c} onToggle={() => toggle(c)} onEdit={() => ui.open({ type: 'charge', memberId: member.id!, charge: c })} />
+                ))}
               </div>
             </div>
           ))}
@@ -252,6 +267,18 @@ export function PaymentSheet({ closing, onClose, memberId }: Props) {
                   );
                 })}
               </div>
+            </div>
+          )}
+
+          {recent.length > 0 && (
+            <div style={{ marginBottom: 18 }}>
+              <div className="section-head">
+                <h3 className="section-title">התקבל לאחרונה</h3>
+              </div>
+              <div className="list">
+                {recent.map((p) => <PaymentRow key={p.id} p={p} />)}
+              </div>
+              <p className="hint">לחיצה ארוכה על תשלום — עריכה או ביטול.</p>
             </div>
           )}
 

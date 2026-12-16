@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Charge, Group, Member, Session } from './db';
+import type { Charge, Group, Member, Payment, Session } from './db';
 import type { LicenseState } from './license/license';
 
 export type QueueKind = 'pay' | 'debt' | 'absent' | 'punch';
@@ -16,6 +16,7 @@ export type SheetSpec =
   | { type: 'pickMembers'; groupId: number }
   | { type: 'payment'; memberId?: number }
   | { type: 'charge'; memberId: number; charge?: Charge }
+  | { type: 'paymentEdit'; payment: Payment }
   | { type: 'punch'; memberId: number }
   | { type: 'queue'; kind: QueueKind }
   | { type: 'settings' };

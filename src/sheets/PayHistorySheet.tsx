@@ -2,15 +2,16 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { PaperPlaneTiltIcon } from '@phosphor-icons/react';
 import { PayChip } from '../components/bits';
+import { PaymentRow } from '../components/PaymentRow';
 import { Sheet } from '../components/Sheet';
 import { db } from '../db';
 import { coverText, coverage, due, isPaid, memberLedger } from '../lib/billing';
-import { fullDate, monthLabel } from '../lib/dates';
+import { monthLabel } from '../lib/dates';
 import { PERIOD_LABEL, hasPhone, paymentReport, periodStart, sendText, type Period } from '../lib/messages';
 import { fmtMoney } from '../lib/money';
 import { loadSettings } from '../lib/settings';
 import { useUI } from '../ui';
-import { METHOD_LABEL, itemStatus } from './PaymentSheet';
+import { itemStatus } from './PaymentSheet';
 
 interface Props { closing: boolean; onClose: () => void; memberId: number }
 
@@ -116,17 +117,9 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
             <h3 className="section-title">סכומים שהתקבלו</h3>
           </div>
           <div className="list">
-            {data.payments.map((p) => (
-              <div key={p.id} className="row" style={{ minHeight: 48 }}>
-                <div className="time-col" style={{ width: 'auto' }}>{fullDate(p.date)}</div>
-                <div className="row-main">
-                  <div className="row-sub">{METHOD_LABEL[p.method]}</div>
-                  {p.note && <div className="row-sub" style={{ fontSize: 12 }}>עבור: {p.note}</div>}
-                </div>
-                <span className="amount num" style={{ color: 'var(--ok)' }}>{fmtMoney(p.amount)}</span>
-              </div>
-            ))}
+            {data.payments.map((p) => <PaymentRow key={p.id} p={p} />)}
           </div>
+          <p className="hint">לחיצה ארוכה על תשלום — עריכה או ביטול.</p>
         </section>
       )}
       {!hasPhone(m.phone) && <p className="hint">אין מספר טלפון בכרטיס — הפירוט יישלח דרך תפריט השיתוף או יועתק.</p>}
