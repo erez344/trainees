@@ -139,9 +139,9 @@ export function paymentReport(
   const owed = lines.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
   out.push('', owed > 0 ? `נשאר לתשלום: ${fmtMoney(owed)}` : 'הכול שולם, תודה! ✓');
   if (coming.length) {
-    out.push('', '*החודשים הבאים*');
+    out.push('', '*שולם מראש*');
     for (const x of coming) {
-      const st = x.paid >= x.total - 0.001 ? '✓ שולם מראש' : x.paid > 0 ? `שולם מראש ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)}` : '';
+      const st = x.paid >= x.total - 0.001 ? '✓ שולם' : x.paid > 0 ? `שולם ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)}` : '';
       out.push('', `*${monthName(x.month)}* · ${fmtMoney(x.total)}${st ? ` — ${st}` : ''}`);
       for (const c of x.items.filter((c) => c.amount > 0)) out.push(withDates(`• ${c.label}: ${fmtMoney(c.amount)}`, c, dates));
     }

@@ -30,10 +30,10 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
       memberForecast(memberId, 12),
     ]);
     const months = ledger.months.filter((l) => l.month >= from.slice(0, 7));
-    // Coming months in the report: the next two, and any further one already paid (part of) ahead.
+    // Coming months in the report: only the ones already paid (or partly paid) ahead.
     const future = cover.filter((x) => x.future);
     const coming: ComingMonth[] = future
-      .filter((x, i) => i < 2 || x.paid > 0)
+      .filter((x) => x.paid > 0)
       .map((x) => ({ ...x, items: next.find((n) => n.month === x.month)?.row?.items ?? [] }));
     return {
       member,
