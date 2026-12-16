@@ -1,4 +1,4 @@
-import type { Charge, Group, Member, Payment, Session } from '../db';
+import type { Charge, Group, Member, Session } from '../db';
 import type { AttendanceLine } from './attendance';
 import { due, type MonthCover, type MonthLine } from './billing';
 import { WEEKDAYS_SHORT, dayLabel, fullDate, monthName, parseISO, shortDate } from './dates';
@@ -122,7 +122,6 @@ export interface ComingMonth extends MonthCover {
 export function paymentReport(
   m: Member,
   lines: MonthLine[],
-  payments: Payment[],
   coming: ComingMonth[],
   period: Period,
   s: AppSettings,
@@ -132,21 +131,18 @@ export function paymentReport(
   for (const l of [...lines].reverse()) {
     out.push('', `*${monthName(l.month)}*`);
     for (const c of l.charges.filter((c) => c.amount > 0)) {
-      const st = c.paid === 1 || c.amount <= 0 ? `✓ שולם${c.paidAt ? ` ב־${fullDate(c.paidAt)}` : ''}` : c.part ? `שולם ${fmtMoney(c.part)}, נשאר ${fmtMoney(due(c))}` : '✗ לא שולם';
-      out.push(withDates(`• ${c.label}: ${fmtMoney(c.amount)} — ${st}`, c, dates));
+      // Only what was paid is marked; an item with nothing paid yet is just listed.
+      const st = c.paid === 1 ? `✓ שולם${c.paidAt ? ` ב־${fullDate(c.paidAt)}` : ''}` : c.part ? `שולם ${fmtMoney(c.part)}, נשאר ${fmtMoney(due(c))}` : '';
+      out.push(withDates(`• ${c.label}: ${fmtMoney(c.amount)}${st ? ` — ${st}` : ''}`, c, dates));
     }
-  }
-  if (payments.length) {
-    out.push('', '*תשלומים שהתקבלו*');
-    for (const p of payments) out.push(`• ${fullDate(p.date)}: ${fmtMoney(p.amount)}${p.method === 'other' ? '' : ` (${METHOD_TEXT[p.method]})`}${p.note ? ` — עבור ${p.note}` : ''}`);
   }
   const owed = lines.reduce((n, l) => n + l.unpaid.reduce((k, c) => k + due(c), 0), 0);
   out.push('', owed > 0 ? `נשאר לתשלום: ${fmtMoney(owed)}` : 'הכול שולם, תודה! ✓');
   if (coming.length) {
     out.push('', '*החודשים הבאים*');
     for (const x of coming) {
-      const st = x.paid >= x.total - 0.001 ? '✓ שולם מראש' : x.paid > 0 ? `שולם מראש ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)}` : 'עוד לא שולם';
-      out.push('', `*${monthName(x.month)}* · ${fmtMoney(x.total)} — ${st}`);
+      const st = x.paid >= x.total - 0.001 ? '✓ שולם מראש' : x.paid > 0 ? `שולם מראש ${fmtMoney(x.paid)} מתוך ${fmtMoney(x.total)}` : '';
+      out.push('', `*${monthName(x.month)}* · ${fmtMoney(x.total)}${st ? ` — ${st}` : ''}`);
       for (const c of x.items.filter((c) => c.amount > 0)) out.push(withDates(`• ${c.label}: ${fmtMoney(c.amount)}`, c, dates));
     }
   }
@@ -154,8 +150,6 @@ export function paymentReport(
   if (sig) out.push('', sig);
   return out.join('\n');
 }
-
-const METHOD_TEXT: Record<Payment['method'], string> = { cash: 'מזומן', bit: 'ביט / פייבוקס', transfer: 'העברה', card: 'אשראי', other: 'אחר' };
 
 export function attendanceReport(m: Member, lines: AttendanceLine[], period: Period, s: AppSettings, groups: Map<number, Group>): string {
   const out: string[] = [`היי ${firstName(m.name)},`, `פירוט הנוכחות שלך (${periodText(period)}):`];

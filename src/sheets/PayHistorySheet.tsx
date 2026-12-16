@@ -53,7 +53,7 @@ export function PayHistorySheet({ closing, onClose, memberId }: Props) {
   async function send() {
     const s = await loadSettings();
     const dates = await personalDates(m.id!, [...data!.months.map((l) => l.month), ...data!.coming.map((x) => x.month)]);
-    const how = await sendText(m.phone, paymentReport(m, data!.months, data!.payments, data!.coming, period, s, dates));
+    const how = await sendText(m.phone, paymentReport(m, data!.months, data!.coming, period, s, dates));
     if (how === 'copied') ui.toast('הפירוט הועתק — אפשר להדביק בכל הודעה');
   }
 
