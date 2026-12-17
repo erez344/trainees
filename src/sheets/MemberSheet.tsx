@@ -102,7 +102,6 @@ export function MemberSheet({ closing, onClose, memberId }: Props) {
       onClose={onClose}
       menu={[
         { label: 'עריכת פרטים', onClick: () => ui.open({ type: 'memberEdit', member: m }) },
-        { label: 'אימון אישי נוסף', onClick: () => ui.open({ type: 'sessionEdit', memberId }), hidden: !m.personal },
         { label: 'הקפאת מנוי', onClick: freeze, hidden: m.status !== 'active' },
         { label: 'ביטול הקפאה', onClick: () => unfreezeMember(memberId), hidden: m.status !== 'frozen' },
         { label: 'הפסיק/ה להתאמן', onClick: leave, hidden: m.status === 'left' },
