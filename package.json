@@ -11,7 +11,8 @@
     "icons": "node scripts/make-icons.mjs",
     "license": "node admin/make-license.mjs",
     "block": "node admin/block.mjs",
-    "unblock": "node admin/block.mjs --unblock"
+    "unblock": "node admin/block.mjs --unblock",
+    "customers": "node admin/block.mjs --list"
   },
   "dependencies": {
     "@fontsource-variable/heebo": "^5.3.1",

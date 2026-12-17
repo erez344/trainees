@@ -56,6 +56,13 @@ if (!/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(device)) {
   process.exit(1);
 }
 
+// The name is how you find the customer later ("תכבה את בני מן"), so it is required.
+const name = (values.name ?? '').replace(/["\r\n]/g, "'").trim();
+if (!name) {
+  console.error('חסר שם הלקוח. למשל:  npm run license -- --name "בני מן" --device ' + device);
+  process.exit(1);
+}
+
 let until = values.until ?? null;
 if (!until && values.days) {
   const d = new Date();
@@ -67,7 +74,7 @@ if (until && !/^\d{4}-\d{2}-\d{2}$/.test(until)) {
   process.exit(1);
 }
 
-const payload = { v: 1, n: values.name ?? '', d: device, i: new Date().toISOString().slice(0, 10) };
+const payload = { v: 1, n: name, d: device, i: new Date().toISOString().slice(0, 10) };
 if (until) payload.e = until;
 const body = b64url(JSON.stringify(payload));
 const sig = b64url(sign(null, Buffer.from(body), privateKey));

@@ -1,9 +1,11 @@
 // Switches a customer's app off (read-only) or back on — remotely.
 // Runs only on your computer.
 //
-//   npm run block   -- K7P2-9QXM      כיבוי
-//   npm run unblock -- K7P2-9QXM      הפעלה מחדש
+//   npm run block   -- "בני מן"       כיבוי לפי שם (או לפי קוד: K7P2-9QXM)
+//   npm run unblock -- "בני מן"       הפעלה מחדש
+//   npm run block   -- --check "בני"  רק לבדוק למי השם מתאים, בלי לכבות
 //   npm run block                     מי חסום עכשיו
+//   npm run customers                 כל הלקוחות, ומי מהם חסום
 //
 // The public file (public/status.json) holds only salted hashes mixed with decoys, so nobody can tell
 // who is on it or how many. The readable list lives only here, in admin/keys/blocked.csv (never uploaded).
@@ -28,13 +30,18 @@ if (!salt) {
 
 const hash = (device) => createHash('sha256').update(`${salt}:${device.trim().toUpperCase()}`).digest().subarray(0, 12).toString('hex');
 
-const unblock = process.argv[2] === '--unblock';
-const device = (unblock ? process.argv[3] : process.argv[2])?.trim().toUpperCase();
+const args = process.argv.slice(2);
+const flag = (f) => (args.includes(f) ? (args.splice(args.indexOf(f), 1), true) : false);
+const unblock = flag('--unblock');
+const check = flag('--check');
+const listAll = flag('--list');
+const query = args.join(' ').trim();
+const CODE = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 
 // Readable list (only on this computer).
 const blocked = new Set(
   existsSync(blockedFile)
-    ? readFileSync(blockedFile, 'utf8').split(/\r?\n/).map((l) => l.trim().toUpperCase()).filter((l) => /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(l))
+    ? readFileSync(blockedFile, 'utf8').split(/\r?\n/).map((l) => l.trim().toUpperCase()).filter((l) => CODE.test(l))
     : [],
 );
 
@@ -47,14 +54,43 @@ if (existsSync(issuedFile)) {
   }
 }
 const label = (d) => (names.get(d) ? `${names.get(d)} (${d})` : d);
+const customers = () =>
+  names.size
+    ? [...names.keys()].map((d) => `  • ${label(d)}${blocked.has(d) ? '  — חסום' : ''}`).join('\n')
+    : '  (עוד לא הונפקו קודים)';
 
-if (!device) {
+if (listAll) {
+  console.log(`\nכל הלקוחות:\n${customers()}\n`);
+  process.exit(0);
+}
+if (!query) {
   console.log(blocked.size ? `\nחסומים עכשיו:\n${[...blocked].map((d) => `  • ${label(d)}`).join('\n')}\n` : '\nאף אחד לא חסום.\n');
   process.exit(0);
 }
-if (!/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(device)) {
-  console.error('קוד מכשיר לא תקין. הוא נראה כך: K7P2-9QXM');
-  process.exit(1);
+
+// A device code, or (part of) the name given when the key was issued.
+const norm = (t) => t.toLowerCase().replace(/["'׳״\-–—_.,()]/g, ' ').replace(/\s+/g, ' ').trim();
+let device = query.toUpperCase();
+if (!CODE.test(device)) {
+  const words = norm(query).split(' ');
+  const hits = [...names.keys()].filter((d) => words.every((w) => norm(names.get(d)).includes(w)));
+  if (hits.length !== 1) {
+    console.error(
+      hits.length
+        ? `\nכמה לקוחות מתאימים ל"${query}". צריך לבחור אחד (לפי השם המלא או הקוד):\n${hits.map((d) => `  • ${label(d)}`).join('\n')}\n`
+        : `\nלא נמצא לקוח בשם "${query}". הלקוחות שיש:\n${customers()}\n`,
+    );
+    process.exit(1);
+  }
+  device = hits[0];
+}
+if (check) {
+  console.log(`\nמתאים ל: ${label(device)}${blocked.has(device) ? '  — חסום עכשיו' : '  — פעיל'}\n`);
+  process.exit(0);
+}
+if (unblock ? !blocked.has(device) : blocked.has(device)) {
+  console.log(`\n${label(device)} כבר ${unblock ? 'פעיל' : 'חסום'}. לא שיניתי כלום.\n`);
+  process.exit(0);
 }
 
 if (unblock) blocked.delete(device);
